@@ -114,6 +114,8 @@
   // Artifact は iframe 内で表示されるため、共有できる URL を自前で作れない場合がある。
   // その場合はルームコードの共有に一本化する。
   var FRAMED = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
+  // 検証用フラグ。付けるとタブ単位で別プレイヤーとして参加できる。
+  var DEV_SEAT = window.location.search.indexOf('dev=1') >= 0;
 
   var QUESTIONS_PER_GAME = 10;
   var QUESTION_MS = 10000;      // 1問=厳密に10秒
@@ -475,14 +477,156 @@
     };
   }
 
+  /* ---- Python バックエンド（LAN サーバー）用アダプタ ----
+     REST で読み書きし、変更は Server-Sent Events で受け取る。
+     ArtifactAdapter / LocalAdapter と同じ形なので、上位のゲームコードは何も変わらない。 */
+  function HttpAdapter(base) {
+    var docListeners = [];
+    var colListeners = [];
+    var connected = false;
+
+    function post(url, body) {
+      return fetch(base + url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        if (r.ok) return r.json();
+        return r.json()['catch'](function () { return {}; }).then(function (j) {
+          throw { code: j.error || 'unavailable', message: j.message || ('HTTP ' + r.status) };
+        });
+      }, function () {
+        throw { code: 'unavailable', message: 'サーバーに接続できません' };
+      });
+    }
+    function colOf(p) { return p.slice(0, p.lastIndexOf('/')); }
+    function idOf(p) { return p.slice(p.lastIndexOf('/') + 1); }
+
+    function emitCol(l) {
+      var keys = Object.keys(l.docs).sort();
+      l.cb(keys.map(function (k) { return l.docs[k]; }));
+    }
+    function refreshCol(l) {
+      return post('/api/list', { path: l.path }).then(function (r) {
+        l.docs = {};
+        (r.docs || []).forEach(function (d) { l.docs[d.__id] = d; });
+        emitCol(l);
+      })['catch'](function (e) { if (l.err) l.err(e); });
+    }
+    function refreshDoc(l) {
+      return post('/api/get', { path: l.path }).then(function (r) { l.cb(r.data); })['catch'](function (e) { if (l.err) l.err(e); });
+    }
+    function dispatch(ev) {
+      if (!ev || !ev.path) return;
+      if (ev.path === '__sweep__') {
+        colListeners.forEach(refreshCol);
+        docListeners.forEach(refreshDoc);
+        return;
+      }
+      docListeners.forEach(function (l) { if (l.path === ev.path) l.cb(ev.data); });
+      var c = colOf(ev.path), id = idOf(ev.path);
+      colListeners.forEach(function (l) {
+        if (l.path !== c) return;
+        if (ev.data === null) delete l.docs[id];
+        else { var x = Object.assign({}, ev.data); x.__id = id; l.docs[id] = x; }
+        emitCol(l);
+      });
+    }
+
+    function connect() {
+      var es;
+      try { es = new EventSource(base + '/api/events'); } catch (e) { return; }
+      es.addEventListener('hello', function () {
+        var was = connected;
+        connected = true;
+        if (api.onStatus) api.onStatus(true);
+        if (!was) return;                     // 初回は各購読が自分で読み込む
+        colListeners.forEach(refreshCol);     // 再接続時は取り直して欠落を埋める
+        docListeners.forEach(refreshDoc);
+      });
+      es.onmessage = function (e) {
+        try { dispatch(JSON.parse(e.data)); } catch (x) { /* 壊れた行は捨てる */ }
+      };
+      es.onerror = function () {
+        if (connected) { connected = false; if (api.onStatus) api.onStatus(false); }
+        // EventSource が自動的に再接続する
+      };
+    }
+    connect();
+
+    var api = {
+      mode: 'lan',
+      onStatus: null,
+      doc: function (path) {
+        return {
+          get: function () { return post('/api/get', { path: path }).then(function (r) { return r.data; }); },
+          set: function (d) { return post('/api/set', { path: path, data: d }).then(function () {}); },
+          update: function (d) { return post('/api/update', { path: path, data: d }).then(function () {}); },
+          del: function () { return post('/api/delete', { path: path }).then(function () {}); },
+          acquire: function (o) { return post('/api/acquire', { path: path, holder: o.holder, ttlMs: o.ttlMs }); },
+          onSnapshot: function (cb, err) {
+            var l = { path: path, cb: cb, err: err };
+            docListeners.push(l);
+            refreshDoc(l);
+            return function () { docListeners = docListeners.filter(function (x) { return x !== l; }); };
+          }
+        };
+      },
+      col: function (path) {
+        var where = [], lim = 0;
+        var o = {
+          where: function (f, op, v) { where.push([f, op, v]); return o; },
+          limit: function (n) { lim = n; return o; },
+          get: function () {
+            return post('/api/list', { path: path, where: where, limit: lim })
+              .then(function (r) { return r.docs || []; });
+          },
+          onSnapshot: function (cb, err) {
+            var l = { path: path, cb: cb, err: err, docs: {} };
+            colListeners.push(l);
+            refreshCol(l);
+            return function () { colListeners = colListeners.filter(function (x) { return x !== l; }); };
+          }
+        };
+        return o;
+      }
+    };
+    return api;
+  }
+
+  /** LAN サーバー上で配信されているかを調べる */
+  function probeHttp() {
+    if (typeof fetch !== 'function' || typeof EventSource !== 'function') return Promise.resolve(null);
+    if (window.location.protocol === 'file:') return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      var done = false;
+      var finish = function (v) { if (!done) { done = true; resolve(v); } };
+      var to = setTimeout(function () { finish(null); }, 2500);
+      fetch('/api/ping', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) { clearTimeout(to); finish(j && j.ok ? HttpAdapter('') : null); })
+        ['catch'](function () { clearTimeout(to); finish(null); });
+    });
+  }
+
+  /* 接続先の判定
+       1. Artifact の db capability（claude.ai 上で公開したとき）
+       2. LAN の Python サーバー（/api/ping が応答するとき）
+       3. どちらも無ければローカル疑似ストア（開発用・同一ブラウザ内のみ） */
   function connectStore() {
-    var fallback = function () { return Promise.resolve(LocalAdapter()); };
-    try {
-      if (typeof window.claude === 'undefined' || !window.claude || typeof window.claude.use !== 'function') return fallback();
-      return window.claude.use('db').then(function (db) {
-        return db ? ArtifactAdapter(db) : LocalAdapter();
-      })['catch'](fallback);
-    } catch (e) { return fallback(); }
+    var viaClaude = function () {
+      try {
+        if (typeof window.claude === 'undefined' || !window.claude || typeof window.claude.use !== 'function') {
+          return Promise.resolve(null);
+        }
+        return window.claude.use('db')
+          .then(function (db) { return db ? ArtifactAdapter(db) : null; })['catch'](function () { return null; });
+      } catch (e) { return Promise.resolve(null); }
+    };
+    return viaClaude().then(function (ad) {
+      if (ad) return ad;
+      return probeHttp().then(function (h) { return h || LocalAdapter(); });
+    });
   }
 
   /* ===================================================================
@@ -1096,6 +1240,7 @@
   function readIdent(key) {
     try { var v = sessionStorage.getItem(key); if (v) return v; } catch (e) {}
     if (S.store && S.store.mode === 'local') return null;
+    if (DEV_SEAT) return null;   // 検証用: 同じブラウザの別タブを別プレイヤーとして扱う
     try { return localStorage.getItem(key); } catch (e) { return null; }
   }
   function writeIdent(key, val) {
@@ -1580,6 +1725,9 @@
     if (S.store && S.store.mode === 'local') {
       UI.topMode.style.display = '';
       UI.topMode.textContent = '開発モード：共有ストレージ未接続（同一ブラウザ内のみ同期）';
+    } else if (S.store && S.online === false) {
+      UI.topMode.style.display = '';
+      UI.topMode.textContent = '同期中… サーバーへ再接続しています';
     } else UI.topMode.style.display = 'none';
   }
 
@@ -2178,6 +2326,10 @@
     connectStore().then(function (ad) {
       S.store = GameStore(ad);
       S.ready = true;
+      if (ad.mode === 'lan') {
+        S.online = true;
+        ad.onStatus = function (ok) { S.online = ok; renderTopbar(); };
+      }
       watchLeaderboards();
       renderTopbar();
       // 復帰: 直前まで居たルームがあれば自動で戻る
