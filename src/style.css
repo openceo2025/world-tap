@@ -387,6 +387,28 @@ button { font: inherit; color: inherit; }
   font-size: 9px; letter-spacing: .22em; color: var(--dimmer);
 }
 
+/* ズーム操作 */
+.zoomctl {
+  position: absolute; right: 14px; bottom: 12px; z-index: 6;
+  display: flex; flex-direction: column; gap: 5px;
+}
+.zbtn {
+  width: 34px; height: 34px; padding: 0;
+  border-radius: 9px; cursor: pointer;
+  border: 1px solid var(--line);
+  background: rgba(10, 16, 34, .88);
+  color: var(--paper); font-size: 17px; font-weight: 700;
+  line-height: 1;
+  display: grid; place-items: center;
+}
+.zbtn:hover { border-color: var(--beam); color: var(--beam); }
+.zbtn.wide { font-size: 11px; letter-spacing: .06em; font-family: var(--font-hud); }
+.zoomhint {
+  position: absolute; right: 56px; bottom: 16px; z-index: 6;
+  font-size: 11px; color: var(--dimmer); pointer-events: none;
+  background: rgba(10, 16, 34, .7); padding: 3px 8px; border-radius: 7px;
+}
+
 /* 残り時間のドレインバー（地図上端） */
 .drain { position: absolute; left: 0; right: 0; top: 0; height: 6px; background: rgba(255, 255, 255, .07); z-index: 6; overflow: hidden; }
 .drain i {
@@ -425,32 +447,34 @@ button { font: inherit; color: inherit; }
 /* --- 地図 --- */
 .map-svg { width: 100%; height: 100%; display: block; }
 .map-svg .sea { fill: var(--sea); }
-.map-svg .grat { fill: none; stroke: rgba(120, 160, 220, .09); stroke-width: 1; }
-.map-svg .frame { fill: none; stroke: rgba(120, 170, 230, .3); stroke-width: 1.5; }
+.map-svg .grat { fill: none; stroke: rgba(120, 160, 220, .09); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.map-svg .frame { fill: none; stroke: rgba(120, 170, 230, .3); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .map-svg .land {
   fill: var(--land);
   stroke: #101a33;
-  stroke-width: .6;
+  stroke-width: .8;
+  vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
   transition: fill .12s linear;
 }
 .map-svg.pickable .land { cursor: crosshair; }
+.map-svg.panning, .map-svg.panning .land, .map-svg.panning .mk-hit { cursor: grabbing; }
 .map-svg .land.hover { fill: var(--land-hi); }
-.map-svg .land.sel {
+.map-svg .land.sel { vector-effect: non-scaling-stroke;
   fill: var(--beam);
   stroke: #ffffff;
   stroke-width: 1.4;
 }
-.map-svg .land.correct { fill: var(--c-correct); stroke: #d6ffe9; stroke-width: 1.2; }
-.map-svg .land.otherswrong { fill: var(--c-others-wrong); stroke: #e2dcff; stroke-width: .9; }
-.map-svg .land.selfwrong { fill: var(--c-self-wrong); stroke: #ffffff; stroke-width: 1.8; stroke-dasharray: 5 3; }
-.map-svg .land.selfcorrect { fill: var(--c-self-correct); stroke: var(--c-correct); stroke-width: 2.6; }
+.map-svg .land.correct { vector-effect: non-scaling-stroke; fill: var(--c-correct); stroke: #d6ffe9; stroke-width: 1.2; }
+.map-svg .land.otherswrong { vector-effect: non-scaling-stroke; fill: var(--c-others-wrong); stroke: #e2dcff; stroke-width: .9; }
+.map-svg .land.selfwrong { vector-effect: non-scaling-stroke; fill: var(--c-self-wrong); stroke: #ffffff; stroke-width: 1.8; stroke-dasharray: 5 3; }
+.map-svg .land.selfcorrect { vector-effect: non-scaling-stroke; fill: var(--c-self-correct); stroke: var(--c-correct); stroke-width: 2.6; }
 .map-svg .land.open { cursor: pointer; }
-.map-svg .land.focusnow { stroke: #ffffff; stroke-width: 2.2; }
+.map-svg .land.focusnow { vector-effect: non-scaling-stroke; stroke: #ffffff; stroke-width: 2.2; }
 
-.mk-line { stroke: rgba(150, 180, 230, .5); stroke-width: .8; }
-.mk-halo { fill: rgba(159, 180, 221, .1); stroke: rgba(159, 180, 221, .22); stroke-width: .8; }
-.mk-dot { fill: var(--land-hi); stroke: #cfe0ff; stroke-width: 1.2; }
+.mk-line { stroke: rgba(150, 180, 230, .5); stroke-width: .8; vector-effect: non-scaling-stroke; }
+.mk-halo { fill: rgba(159, 180, 221, .1); stroke: rgba(159, 180, 221, .22); stroke-width: .8; vector-effect: non-scaling-stroke; }
+.mk-dot { fill: var(--land-hi); stroke: #cfe0ff; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 .mk.hover .mk-halo { fill: rgba(86, 215, 255, .22); stroke: var(--beam); }
 .mk-hit { fill: transparent; }
 .map-svg.pickable .mk-hit { cursor: crosshair; }
@@ -461,7 +485,7 @@ button { font: inherit; color: inherit; }
 .mk.selfwrong .mk-dot { fill: var(--c-self-wrong); stroke: #fff; }
 .mk.selfcorrect .mk-dot { fill: var(--c-self-correct); stroke: var(--c-correct); stroke-width: 2.2; }
 
-.map-badge { font-family: var(--font-hud); font-size: 11px; font-weight: 700; fill: #06101f; }
+.map-badge { font-family: var(--font-hud); font-weight: 700; fill: #06101f; }
 .map-badge-bg { fill: rgba(233, 239, 252, .92); }
 
 /* 地図のツールチップ（結果フェーズのみ） */
@@ -733,6 +757,16 @@ button { font: inherit; color: inherit; }
   #app { grid-template-rows: 40px 1fr; }
   #topbar { padding: 0 12px; }
 }
+
+/* LAN 用の参加URL表示 */
+.lanurl {
+  font-family: var(--font-hud);
+  font-size: 20px; font-weight: 600;
+  color: var(--beam);
+  word-break: break-all; line-height: 1.3;
+  text-shadow: 0 0 20px rgba(86, 215, 255, .35);
+}
+.boot-single { width: min(420px, 100%); margin: 0 auto; }
 
 @media (prefers-reduced-motion: reduce) {
   .plate { animation-duration: .01ms; }

@@ -398,6 +398,28 @@ button { font: inherit; color: inherit; }
   font-size: 9px; letter-spacing: .22em; color: var(--dimmer);
 }
 
+/* ズーム操作 */
+.zoomctl {
+  position: absolute; right: 14px; bottom: 12px; z-index: 6;
+  display: flex; flex-direction: column; gap: 5px;
+}
+.zbtn {
+  width: 34px; height: 34px; padding: 0;
+  border-radius: 9px; cursor: pointer;
+  border: 1px solid var(--line);
+  background: rgba(10, 16, 34, .88);
+  color: var(--paper); font-size: 17px; font-weight: 700;
+  line-height: 1;
+  display: grid; place-items: center;
+}
+.zbtn:hover { border-color: var(--beam); color: var(--beam); }
+.zbtn.wide { font-size: 11px; letter-spacing: .06em; font-family: var(--font-hud); }
+.zoomhint {
+  position: absolute; right: 56px; bottom: 16px; z-index: 6;
+  font-size: 11px; color: var(--dimmer); pointer-events: none;
+  background: rgba(10, 16, 34, .7); padding: 3px 8px; border-radius: 7px;
+}
+
 /* 残り時間のドレインバー（地図上端） */
 .drain { position: absolute; left: 0; right: 0; top: 0; height: 6px; background: rgba(255, 255, 255, .07); z-index: 6; overflow: hidden; }
 .drain i {
@@ -436,32 +458,34 @@ button { font: inherit; color: inherit; }
 /* --- 地図 --- */
 .map-svg { width: 100%; height: 100%; display: block; }
 .map-svg .sea { fill: var(--sea); }
-.map-svg .grat { fill: none; stroke: rgba(120, 160, 220, .09); stroke-width: 1; }
-.map-svg .frame { fill: none; stroke: rgba(120, 170, 230, .3); stroke-width: 1.5; }
+.map-svg .grat { fill: none; stroke: rgba(120, 160, 220, .09); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.map-svg .frame { fill: none; stroke: rgba(120, 170, 230, .3); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .map-svg .land {
   fill: var(--land);
   stroke: #101a33;
-  stroke-width: .6;
+  stroke-width: .8;
+  vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
   transition: fill .12s linear;
 }
 .map-svg.pickable .land { cursor: crosshair; }
+.map-svg.panning, .map-svg.panning .land, .map-svg.panning .mk-hit { cursor: grabbing; }
 .map-svg .land.hover { fill: var(--land-hi); }
-.map-svg .land.sel {
+.map-svg .land.sel { vector-effect: non-scaling-stroke;
   fill: var(--beam);
   stroke: #ffffff;
   stroke-width: 1.4;
 }
-.map-svg .land.correct { fill: var(--c-correct); stroke: #d6ffe9; stroke-width: 1.2; }
-.map-svg .land.otherswrong { fill: var(--c-others-wrong); stroke: #e2dcff; stroke-width: .9; }
-.map-svg .land.selfwrong { fill: var(--c-self-wrong); stroke: #ffffff; stroke-width: 1.8; stroke-dasharray: 5 3; }
-.map-svg .land.selfcorrect { fill: var(--c-self-correct); stroke: var(--c-correct); stroke-width: 2.6; }
+.map-svg .land.correct { vector-effect: non-scaling-stroke; fill: var(--c-correct); stroke: #d6ffe9; stroke-width: 1.2; }
+.map-svg .land.otherswrong { vector-effect: non-scaling-stroke; fill: var(--c-others-wrong); stroke: #e2dcff; stroke-width: .9; }
+.map-svg .land.selfwrong { vector-effect: non-scaling-stroke; fill: var(--c-self-wrong); stroke: #ffffff; stroke-width: 1.8; stroke-dasharray: 5 3; }
+.map-svg .land.selfcorrect { vector-effect: non-scaling-stroke; fill: var(--c-self-correct); stroke: var(--c-correct); stroke-width: 2.6; }
 .map-svg .land.open { cursor: pointer; }
-.map-svg .land.focusnow { stroke: #ffffff; stroke-width: 2.2; }
+.map-svg .land.focusnow { vector-effect: non-scaling-stroke; stroke: #ffffff; stroke-width: 2.2; }
 
-.mk-line { stroke: rgba(150, 180, 230, .5); stroke-width: .8; }
-.mk-halo { fill: rgba(159, 180, 221, .1); stroke: rgba(159, 180, 221, .22); stroke-width: .8; }
-.mk-dot { fill: var(--land-hi); stroke: #cfe0ff; stroke-width: 1.2; }
+.mk-line { stroke: rgba(150, 180, 230, .5); stroke-width: .8; vector-effect: non-scaling-stroke; }
+.mk-halo { fill: rgba(159, 180, 221, .1); stroke: rgba(159, 180, 221, .22); stroke-width: .8; vector-effect: non-scaling-stroke; }
+.mk-dot { fill: var(--land-hi); stroke: #cfe0ff; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 .mk.hover .mk-halo { fill: rgba(86, 215, 255, .22); stroke: var(--beam); }
 .mk-hit { fill: transparent; }
 .map-svg.pickable .mk-hit { cursor: crosshair; }
@@ -472,7 +496,7 @@ button { font: inherit; color: inherit; }
 .mk.selfwrong .mk-dot { fill: var(--c-self-wrong); stroke: #fff; }
 .mk.selfcorrect .mk-dot { fill: var(--c-self-correct); stroke: var(--c-correct); stroke-width: 2.2; }
 
-.map-badge { font-family: var(--font-hud); font-size: 11px; font-weight: 700; fill: #06101f; }
+.map-badge { font-family: var(--font-hud); font-weight: 700; fill: #06101f; }
 .map-badge-bg { fill: rgba(233, 239, 252, .92); }
 
 /* 地図のツールチップ（結果フェーズのみ） */
@@ -745,6 +769,16 @@ button { font: inherit; color: inherit; }
   #topbar { padding: 0 12px; }
 }
 
+/* LAN 用の参加URL表示 */
+.lanurl {
+  font-family: var(--font-hud);
+  font-size: 20px; font-weight: 600;
+  color: var(--beam);
+  word-break: break-all; line-height: 1.3;
+  text-shadow: 0 0 20px rgba(86, 215, 255, .35);
+}
+.boot-single { width: min(420px, 100%); margin: 0 auto; }
+
 @media (prefers-reduced-motion: reduce) {
   .plate { animation-duration: .01ms; }
   .tickghost span { animation: none; opacity: .8; }
@@ -876,6 +910,9 @@ button { font: inherit; color: inherit; }
   // Artifact は iframe 内で表示されるため、共有できる URL を自前で作れない場合がある。
   // その場合はルームコードの共有に一本化する。
   var FRAMED = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
+  // LAN サーバー運用では部屋を作る概念を無くし、全員が同じ部屋に入る。
+  var LAN_ROOM_ID = 'LAN';
+  function isSingleRoom() { return !!(S.store && S.store.mode === 'lan'); }
   // 検証用フラグ。付けるとタブ単位で別プレイヤーとして参加できる。
   var DEV_SEAT = window.location.search.indexOf('dev=1') >= 0;
 
@@ -914,8 +951,10 @@ button { font: inherit; color: inherit; }
     svg.appendChild(svgEl('path', { 'class': 'frame', d: MAP.sphere }));
 
     // 極小の国・地域の最低クリック領域（引き出し線 + 見えるドット + 透明ヒット円）
-    var MK_HIT_R = 18;   // 海上での引き寄せ半径
+    var MK_HIT_R = 18;   // 海上での引き寄せ半径（等倍時）
     var MK_OVER_R = 7;   // 他エンティティのポリゴン上では狭くする（隣国のクリックを奪わないため）
+    var MK_HIT_BASE = 11;
+    var markerNodes = [];
     var gMk = svgEl('g', { 'class': 'markers' });
     MAP.markers.forEach(function (m) {
       var g = svgEl('g', { 'class': 'mk', 'data-eid': m.id });
@@ -923,9 +962,11 @@ button { font: inherit; color: inherit; }
       if (Math.sqrt(dx * dx + dy * dy) > 3) {
         g.appendChild(svgEl('line', { 'class': 'mk-line', x1: m.a[0], y1: m.a[1], x2: m.m[0], y2: m.m[1] }));
       }
-      g.appendChild(svgEl('circle', { 'class': 'mk-halo', cx: m.m[0], cy: m.m[1], r: 8 }));
-      g.appendChild(svgEl('circle', { 'class': 'mk-dot', cx: m.m[0], cy: m.m[1], r: 5 }));
-      g.appendChild(svgEl('circle', { 'class': 'mk-hit', cx: m.m[0], cy: m.m[1], r: MK_HIT_R, 'data-eid': m.id }));
+      var halo = svgEl('circle', { 'class': 'mk-halo', cx: m.m[0], cy: m.m[1], r: 8 });
+      var dot = svgEl('circle', { 'class': 'mk-dot', cx: m.m[0], cy: m.m[1], r: 5 });
+      var hit = svgEl('circle', { 'class': 'mk-hit', cx: m.m[0], cy: m.m[1], r: MK_HIT_BASE, 'data-eid': m.id });
+      g.appendChild(halo); g.appendChild(dot); g.appendChild(hit);
+      markerNodes.push({ halo: halo, dot: dot, hit: hit });
       gMk.appendChild(g);
       if (nodes[m.id]) nodes[m.id].mk = g;
       else nodes[m.id] = { path: null, mk: g };
@@ -938,6 +979,89 @@ button { font: inherit; color: inherit; }
     var hoverId = null, selId = null;
     var mode = 'idle';   // idle | pick | view
     var onPick = null, onInspect = null;
+
+    /* --- 表示範囲（地図アプリ風のズーム/パン）---
+       viewBox を動かすだけなので、当たり判定は getScreenCTM 経由で自動的に追随する。
+       マーカーや枠線は画面上の大きさを保ちたいので、ズーム倍率で割って描き直す。 */
+    var view = { z: 1, x: 0, y: 0 };
+    var Z_MIN = 1, Z_MAX = 14;
+    var badgeNodes = [];
+    function clampView() {
+      var w = MAP.w / view.z, h = MAP.h / view.z;
+      view.x = Math.min(Math.max(view.x, 0), MAP.w - w);
+      view.y = Math.min(Math.max(view.y, 0), MAP.h - h);
+      return [w, h];
+    }
+    function scaleDecor() {
+      var z = view.z;
+      for (var i = 0; i < markerNodes.length; i++) {
+        var m = markerNodes[i];
+        m.halo.setAttribute('r', (8 / z).toFixed(2));
+        m.dot.setAttribute('r', (5 / z).toFixed(2));
+        m.hit.setAttribute('r', (MK_HIT_BASE / z).toFixed(2));
+      }
+      for (var k = 0; k < badgeNodes.length; k++) {
+        badgeNodes[k].circle.setAttribute('r', (8 / z).toFixed(2));
+        badgeNodes[k].circle.setAttribute('cy', (badgeNodes[k].y - 13 / z).toFixed(1));
+        badgeNodes[k].text.setAttribute('y', (badgeNodes[k].y - 9.5 / z).toFixed(1));
+        badgeNodes[k].text.setAttribute('font-size', (11 / z).toFixed(2));
+      }
+    }
+    function applyView() {
+      var wh = clampView();
+      svg.setAttribute('viewBox', view.x.toFixed(2) + ' ' + view.y.toFixed(2) + ' ' + wh[0].toFixed(2) + ' ' + wh[1].toFixed(2));
+      svg.classList.toggle('zoomed', view.z > 1.001);
+      scaleDecor();
+      if (api.onZoom) api.onZoom(view.z);
+    }
+    function viewPoint(clientX, clientY) {
+      var ctm = svg.getScreenCTM();
+      if (!ctm) return null;
+      var p = svg.createSVGPoint();
+      p.x = clientX; p.y = clientY;
+      return p.matrixTransform(ctm.inverse());
+    }
+    function zoomAt(clientX, clientY, factor) {
+      var p = viewPoint(clientX, clientY);
+      if (!p) return;
+      var nz = Math.min(Math.max(view.z * factor, Z_MIN), Z_MAX);
+      if (Math.abs(nz - view.z) < 1e-6) return;
+      view.x = p.x - (p.x - view.x) * (view.z / nz);
+      view.y = p.y - (p.y - view.y) * (view.z / nz);
+      view.z = nz;
+      applyView();
+    }
+    svg.addEventListener('wheel', function (evt) {
+      if (mode === 'idle') return;
+      evt.preventDefault();
+      zoomAt(evt.clientX, evt.clientY, evt.deltaY < 0 ? 1.25 : 1 / 1.25);
+    }, { passive: false });
+
+    // 左ドラッグでパン。4px 未満の動きは通常のクリックとして扱う。
+    var drag = null, suppressClick = false;
+    svg.addEventListener('mousedown', function (evt) {
+      if (evt.button !== 0 || mode === 'idle') return;
+      drag = { x: evt.clientX, y: evt.clientY, vx: view.x, vy: view.y, moved: 0 };
+    });
+    window.addEventListener('mousemove', function (evt) {
+      if (!drag) return;
+      var dx = evt.clientX - drag.x, dy = evt.clientY - drag.y;
+      drag.moved = Math.max(drag.moved, Math.abs(dx) + Math.abs(dy));
+      if (drag.moved < 4) return;
+      var r = svg.getBoundingClientRect();
+      if (!r.width) return;
+      var per = (MAP.w / view.z) / r.width;
+      view.x = drag.vx - dx * per;
+      view.y = drag.vy - dy * per;
+      svg.classList.add('panning');
+      applyView();
+    });
+    window.addEventListener('mouseup', function () {
+      if (!drag) return;
+      suppressClick = drag.moved >= 4;
+      drag = null;
+      svg.classList.remove('panning');
+    });
 
     function classOf(id) {
       var c = styled[id] || '';
@@ -989,15 +1113,16 @@ button { font: inherit; color: inherit; }
     function resolve(evt) {
       var p = svgPoint(evt);
       var poly = targetEid(evt);
-      if (!poly) return nearestMarker(p, MK_HIT_R);          // 海の上 → 近いマーカーへ吸着
-      var near = nearestMarker(p, MK_OVER_R);
-      if (near && near !== poly) return near;                // 他国の上のマーカーは半径を絞る
+      // 半径はズームで割る＝画面上の当たり範囲は一定。拡大するほどポリゴン本体が有利になる。
+      if (!poly) return nearestMarker(p, MK_HIT_R / view.z);   // 海の上 → 近いマーカーへ吸着
+      var near = nearestMarker(p, MK_OVER_R / view.z);
+      if (near && near !== poly) return near;                  // 他国の上のマーカーは半径を絞る
       return poly;
     }
 
     var lastHoverAt = 0;
     svg.addEventListener('mousemove', function (evt) {
-      if (mode === 'idle') return;
+      if (mode === 'idle' || drag) return;
       var t = Date.now();
       if (t - lastHoverAt < 16) return;   // 20人×236ポリゴンでも重くならないよう間引く
       lastHoverAt = t;
@@ -1015,6 +1140,7 @@ button { font: inherit; color: inherit; }
       if (api.onHover) api.onHover(null, null);
     });
     svg.addEventListener('click', function (evt) {
+      if (suppressClick) { suppressClick = false; return; }   // パン操作の終わりは回答にしない
       var id = resolve(evt);
       if (!id) return;
       if (mode === 'pick' && onPick) onPick(id);
@@ -1045,6 +1171,7 @@ button { font: inherit; color: inherit; }
         Object.keys(styled).forEach(function (k) { touch[k] = 1; });
         Object.keys(touch).forEach(paint);
         while (gBadge.firstChild) gBadge.removeChild(gBadge.firstChild);
+        badgeNodes = [];
         if (counts) {
           Object.keys(counts).forEach(function (id) {
             if (counts[id] < 2) return;
@@ -1054,15 +1181,24 @@ button { font: inherit; color: inherit; }
             var x = mk ? mk.m[0] : (e ? e.c[0] : null), y = mk ? mk.m[1] : (e ? e.c[1] : null);
             if (x == null || !isFinite(x)) return;
             var g = svgEl('g', {});
-            g.appendChild(svgEl('circle', { 'class': 'map-badge-bg', cx: x, cy: y - 13, r: 8 }));
+            var circle = svgEl('circle', { 'class': 'map-badge-bg', cx: x, cy: y - 13, r: 8 });
             var t = svgEl('text', { 'class': 'map-badge', x: x, y: y - 9.5, 'text-anchor': 'middle' });
             t.textContent = counts[id];
-            g.appendChild(t);
+            g.appendChild(circle); g.appendChild(t);
             gBadge.appendChild(g);
+            badgeNodes.push({ circle: circle, text: t, y: y });
           });
         }
+        scaleDecor();
       },
       clearResult: function () { api.applyResult({}, null); },
+      zoomBy: function (f) {
+        var r = svg.getBoundingClientRect();
+        zoomAt(r.left + r.width / 2, r.top + r.height / 2, f);
+      },
+      resetView: function () { view.z = 1; view.x = 0; view.y = 0; applyView(); },
+      getZoom: function () { return view.z; },
+      onZoom: null,
       setPickHandler: function (fn) { onPick = fn; },
       setInspectHandler: function (fn) { onInspect = fn; },
       pointOf: function (id) {
@@ -1616,14 +1752,27 @@ button { font: inherit; color: inherit; }
     c2.appendChild(UI.bootJoin);
     cols.appendChild(c2);
 
+    UI.bootCols = cols;
     inner.appendChild(cols);
+
+    // LAN 用: ニックネームを入れて参加するだけの単一カード
+    UI.bootSingle = el('div', 'boot-col card boot-single');
+    UI.bootSingle.appendChild(el('h2', null, '参加する'));
+    UI.bootSingle.appendChild(el('p', 'hint', 'ニックネームを入れて参加してください。全員が同じ部屋に入ります。'));
+    UI.bootSingle.appendChild(el('div', 'label', 'ニックネーム'));
+    UI.bootLanNick = el('input', 'field');
+    UI.bootLanNick.type = 'text'; UI.bootLanNick.maxLength = 40; UI.bootLanNick.placeholder = '例：地理王';
+    UI.bootSingle.appendChild(UI.bootLanNick);
+    UI.bootLanErr = el('div', 'err');
+    UI.bootSingle.appendChild(UI.bootLanErr);
+    UI.bootLanJoin = el('button', 'btn primary big', '参加する');
+    UI.bootSingle.appendChild(UI.bootLanJoin);
+    UI.bootSingle.style.display = 'none';
+    inner.appendChild(UI.bootSingle);
 
     var foot = el('div', 'hint');
     foot.style.textAlign = 'center';
-    foot.appendChild(document.createTextNode('ニックネームは1〜20文字。日本語OK。ログイン不要。'));
-    foot.appendChild(el('br'));
     UI.bootBoard = el('button', 'btn ghost', '通算ランキングを見る');
-    UI.bootBoard.style.marginTop = '10px';
     foot.appendChild(UI.bootBoard);
     inner.appendChild(foot);
 
@@ -1651,7 +1800,17 @@ button { font: inherit; color: inherit; }
     UI.lbCopy = el('button', 'btn', 'コピー');
     sr.appendChild(UI.lbCopy);
     rc.appendChild(sr);
+    UI.lbRoomCard = rc;
     left.appendChild(rc);
+
+    // LAN 用: 参加URLだけを見せるカード
+    UI.lbLanCard = el('div', 'card roomcode');
+    UI.lbLanCard.appendChild(el('div', 'label', '参加用アドレス'));
+    UI.lbLanUrl = el('div', 'lanurl', '');
+    UI.lbLanCard.appendChild(UI.lbLanUrl);
+    UI.lbLanCard.appendChild(el('div', 'hint', '同じWi-Fiのブラウザでこのアドレスを開くと参加できます'));
+    UI.lbLanCard.style.display = 'none';
+    left.appendChild(UI.lbLanCard);
 
     var dc = el('div', 'card');
     dc.style.padding = '18px';
@@ -1795,10 +1954,24 @@ button { font: inherit; color: inherit; }
     ob.appendChild(UI.overlayMsg);
     UI.overlay.appendChild(ob);
 
+    UI.zoomBox = el('div', 'zoomctl');
+    UI.zoomIn = el('button', 'zbtn', '＋');
+    UI.zoomIn.title = '拡大';
+    UI.zoomOut = el('button', 'zbtn', '−');
+    UI.zoomOut.title = '縮小';
+    UI.zoomReset = el('button', 'zbtn wide', '全体');
+    UI.zoomReset.title = 'world全体に戻す';
+    UI.zoomBox.appendChild(UI.zoomIn);
+    UI.zoomBox.appendChild(UI.zoomOut);
+    UI.zoomBox.appendChild(UI.zoomReset);
+    UI.zoomHint = el('div', 'zoomhint', 'ホイールで拡大・ドラッグで移動');
+
     UI.drain = el('div', 'drain');
     UI.drainFill = el('i');
     UI.drain.appendChild(UI.drainFill);
     UI.ghost = el('div', 'tickghost');
+    UI.mapWrap.appendChild(UI.zoomBox);
+    UI.mapWrap.appendChild(UI.zoomHint);
     UI.mapWrap.appendChild(UI.drain);
     UI.mapWrap.appendChild(UI.ghost);
     UI.mapWrap.appendChild(UI.legend);
@@ -2067,6 +2240,59 @@ button { font: inherit; color: inherit; }
     });
   }
 
+  /** LAN 用: 固定の部屋に入る。部屋が無ければ作り、最初の人がホストになる。 */
+  function joinSingleRoom(nickname) {
+    var code = LAN_ROOM_ID;
+    var stored = loadMe(code);
+    var pid = (stored && stored.pid) || randId(12);
+    return S.store.lockRoom(code, pid, 6000)['catch'](function () { return { acquired: true }; })
+      .then(function () { return S.store.getRoom(code); })
+      .then(function (room) {
+        if (!room) {
+          // 最初の参加者が部屋を作り、ホストになる
+          var token = randId(16);
+          var fresh = {
+            roomId: code, hostHash: hashToken(token), phase: 'LOBBY', difficulty: 'medium',
+            gameId: null, qIndex: 0, questionStartsAt: null, deadlineAt: null,
+            phaseRev: 1, gameSeq: 0, createdAt: nowMs(), updatedAt: nowMs(), lastActiveAt: nowMs()
+          };
+          return S.store.createRoom(fresh).then(function () {
+            persistHostToken(code, token);
+            return { room: fresh, becomeHost: false };
+          });
+        }
+        return { room: room, becomeHost: false };
+      })
+      .then(function (ctx) {
+        return S.store.getParticipants(code).then(function (ps) {
+          var mine = stored ? ps.filter(function (p) { return p.pid === stored.pid; })[0] : null;
+          if (mine) { enterRoom(code); return null; }              // 復帰
+          if (ctx.room.phase !== 'LOBBY') throw new Error('現在ゲーム中です。次のゲームまでお待ちください');
+          if (ps.length >= MAX_PLAYERS) throw new Error('この部屋は' + MAX_PLAYERS + '人で満員です');
+          if (ps.filter(function (p) { return p.nickname === nickname; }).length) {
+            throw new Error('同じニックネームの人がすでにいます。別の名前にしてください');
+          }
+          // ホスト不在なら引き継ぐ（全員が抜けたあとの再開に備える）
+          var hostless = ps.length > 0 && !ps.filter(function (p) { return p.host; }).length;
+          var takeHost = ps.length === 0 || hostless;
+          var chain = Promise.resolve();
+          if (takeHost) {
+            var token = randId(16);
+            persistHostToken(code, token);
+            chain = S.store.updateRoom(code, { hostHash: hashToken(token), updatedAt: nowMs(), lastActiveAt: nowMs() });
+          }
+          var idx = ps.reduce(function (m, p) { return Math.max(m, p.joinIndex || 0); }, 0) + (ps.length ? 1 : 0);
+          persistMe(code, { pid: pid, nickname: nickname });
+          return chain.then(function () {
+            return S.store.putParticipant(code, {
+              pid: pid, nickname: nickname, joinedAt: nowMs(), joinIndex: idx,
+              host: takeHost || ps.length === 0, lastSeen: nowMs()
+            });
+          }).then(function () { enterRoom(code); });
+        });
+      });
+  }
+
   function joinRoom(code, nickname) {
     code = String(code || '').toUpperCase().trim();
     if (!/^[A-Z0-9]{4}$/.test(code)) return Promise.reject(new Error('ルームコードは4文字です'));
@@ -2210,6 +2436,7 @@ button { font: inherit; color: inherit; }
     if (S.q.tEnd - S.q.t0 > QUESTION_MS + 2000) S.q.tEnd = S.q.t0 + QUESTION_MS;  // 時計が大きくずれた場合の保険
     worldMap.setSelection(null);
     worldMap.clearResult();
+    worldMap.resetView();
     UI.detail.classList.remove('on');
     startTimerLoop();
   }
@@ -2459,7 +2686,12 @@ button { font: inherit; color: inherit; }
   }
 
   function updateBootButtons() {
+    var single = isSingleRoom();
+    UI.bootCols.style.display = single ? 'none' : '';
+    UI.bootSingle.style.display = single ? '' : 'none';
     var busy = !!S.busy;
+    UI.bootLanJoin.disabled = !S.ready || busy;
+    UI.bootLanJoin.textContent = S.ready ? '参加する' : '接続中…';
     UI.bootCreate.disabled = !S.ready || busy;
     UI.bootCreate.textContent = S.ready ? 'ルームを作る' : '接続中…';
     UI.bootJoin.disabled = !S.ready || busy;
@@ -2468,7 +2700,7 @@ button { font: inherit; color: inherit; }
 
   function renderTopbar() {
     updateBootButtons();
-    if (S.roomId) {
+    if (S.roomId && !isSingleRoom()) {
       UI.topRoom.style.display = '';
       UI.topRoom.textContent = '';
       UI.topRoom.appendChild(document.createTextNode('ROOM '));
@@ -2505,6 +2737,9 @@ button { font: inherit; color: inherit; }
 
   function renderLobby() {
     UI.lbCode.textContent = S.roomId;
+    UI.lbRoomCard.style.display = isSingleRoom() ? 'none' : '';
+    UI.lbLanCard.style.display = isSingleRoom() ? '' : 'none';
+    if (isSingleRoom()) UI.lbLanUrl.textContent = window.location.origin + '/';
     if (FRAMED) {
       UI.lbUrl.style.display = 'none';
       UI.lbCopy.textContent = 'ルームコードをコピー';
@@ -2527,6 +2762,7 @@ button { font: inherit; color: inherit; }
       b.disabled = !S.isHost;
     });
     UI.lbDiffNote.textContent = S.isHost ? 'ホストが選びます。全10問。' : 'ホストが選択します。全10問。';
+    UI.lbLeave.textContent = isSingleRoom() ? '退出する' : 'ルームを抜ける';
     UI.lbStart.style.display = S.isHost ? '' : 'none';
     UI.lbWait.style.display = S.isHost ? 'none' : '';
     UI.lbStart.disabled = S.participants.length < 1;
@@ -2905,6 +3141,18 @@ button { font: inherit; color: inherit; }
       }).then(function () { S.busy = false; updateBootButtons(); });
     });
 
+    UI.bootLanJoin.addEventListener('click', function () {
+      var v = validNick(UI.bootLanNick.value);
+      UI.bootLanErr.textContent = '';
+      if (!v.ok) { UI.bootLanErr.textContent = v.msg; return; }
+      if (!S.ready) { UI.bootLanErr.textContent = '接続中です。少し待ってからもう一度お試しください'; return; }
+      S.busy = true; updateBootButtons();
+      joinSingleRoom(v.value)['catch'](function (e) {
+        UI.bootLanErr.textContent = e.message || '参加できませんでした';
+      }).then(function () { S.busy = false; updateBootButtons(); });
+    });
+    UI.bootLanNick.addEventListener('keydown', function (e) { if (e.key === 'Enter') UI.bootLanJoin.click(); });
+
     UI.bootJoin.addEventListener('click', function () {
       var v = validNick(UI.bootNick.value);
       UI.bootJoinErr.textContent = '';
@@ -2949,6 +3197,15 @@ button { font: inherit; color: inherit; }
       } catch (e) {}
       render();
     });
+
+    UI.zoomIn.addEventListener('click', function () { worldMap.zoomBy(1.5); });
+    UI.zoomOut.addEventListener('click', function () { worldMap.zoomBy(1 / 1.5); });
+    UI.zoomReset.addEventListener('click', function () { worldMap.resetView(); });
+    worldMap.onZoom = function (z) {
+      UI.zoomHint.style.display = z > 1.001 ? 'none' : '';
+      UI.zoomReset.disabled = z <= 1.001;
+      UI.zoomOut.disabled = z <= 1.001;
+    };
 
     UI.rankNext.addEventListener('click', function (e) { e.stopPropagation(); hostToAllTime(); });
     $('[data-screen="rank"]').addEventListener('click', function (e) {
@@ -3096,7 +3353,8 @@ button { font: inherit; color: inherit; }
       renderTopbar();
       // 復帰: 直前まで居たルームがあれば自動で戻る
       var last = readIdent('wq.lastRoom');
-      var rejoin = (urlRoom || last) ? String(urlRoom || last).toUpperCase().slice(0, 4) : null;
+      var rejoin = ad.mode === 'lan' ? LAN_ROOM_ID
+        : ((urlRoom || last) ? String(urlRoom || last).toUpperCase().slice(0, 4) : null);
       if (rejoin && loadMe(rejoin)) {
         S.store.getRoom(rejoin).then(function (r) {
           if (r) enterRoom(rejoin);
