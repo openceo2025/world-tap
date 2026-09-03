@@ -2345,6 +2345,7 @@ button { font: inherit; color: inherit; }
     hostRecoveryBusy: false,
     leaving: false,
     unloadSent: false,
+    lastGhostSweep: 0,
     knownRev: -1,
     clockOffset: 0,        // ホスト時計 - 自分の時計（ms）
     offsetSamples: [],
@@ -2509,8 +2510,9 @@ button { font: inherit; color: inherit; }
   }
 
   function hostParticipant(room, participants) {
-    var p = room && room.hostPid && participants.filter(function (x) { return x.pid === room.hostPid; })[0];
-    if (p) return p;
+    if (room && room.hostPid) {
+      return participants.filter(function (x) { return x.pid === room.hostPid; })[0] || null;
+    }
     return participants.filter(function (x) { return x.host; })[0] || null;
   }
 
@@ -2685,6 +2687,12 @@ button { font: inherit; color: inherit; }
           joinIndex: (mine && mine.joinIndex) || 0, host: !!S.isHost, lastSeen: nowMs()
         })['catch'](function () {});
       });
+      if (nowMs() - S.lastGhostSweep > 30000) {
+        S.lastGhostSweep = nowMs();
+        S.store.getParticipants(S.roomId).then(function (rows) {
+          return pruneGhosts(S.roomId, rows);
+        })['catch'](function () {});
+      }
     };
     beat();
     S.hb = setInterval(beat, HEARTBEAT_MS);
@@ -2767,6 +2775,7 @@ button { font: inherit; color: inherit; }
       if (S.unsub[k]) { try { S.unsub[k](); } catch (e) {} S.unsub[k] = null; }
     });
     S.room = null; S.game = null; S.answers = {}; S.participants = []; S.q = null;
+    S.lastGhostSweep = 0;
   }
 
   function watchLeaderboards() {
