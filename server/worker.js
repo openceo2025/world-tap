@@ -258,6 +258,45 @@ async function listDocuments(db, prefix, where, limit) {
   return safeLimit ? rows.slice(0, safeLimit) : rows;
 }
 
+async function snapshotDocuments(db, docs, collections) {
+  if (!docs.length && !collections.length) return { docs: [], collections: [] };
+  const statements = docs.map((path) =>
+    db.prepare('SELECT data FROM documents WHERE path = ?1').bind(path)
+  );
+  collections.forEach((item) => {
+    statements.push(db.prepare(`
+      SELECT path, data FROM documents
+      WHERE path LIKE ?1 AND path NOT LIKE ?2
+      ORDER BY path
+    `).bind(`${item.path}/%`, `${item.path}/%/%`));
+  });
+  const results = await db.batch(statements);
+  let index = 0;
+  const docData = docs.map(() => {
+    const row = results[index++]?.results?.[0];
+    if (!row) return null;
+    try { return JSON.parse(row.data); }
+    catch { throw new ApiError('unavailable', 'stored document is invalid', 500); }
+  });
+  const collectionData = collections.map((item) => {
+    const result = results[index++];
+    const rows = [];
+    for (const row of result?.results || []) {
+      try {
+        const document = JSON.parse(row.data);
+        document.__id = row.path.slice(item.path.length + 1);
+        if (matchesWhere(document, item.where)) rows.push(document);
+      } catch {
+        throw new ApiError('unavailable', 'stored document is invalid', 500);
+      }
+    }
+    const limit = Number(item.limit || 0);
+    const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 5000) : 0;
+    return safeLimit ? rows.slice(0, safeLimit) : rows;
+  });
+  return { docs: docData, collections: collectionData };
+}
+
 async function acquireLease(db, path, holder, ttlMs) {
   const now = Date.now();
   const ttl = Math.max(1000, Math.min(600000, Number(ttlMs) || 30000));
@@ -298,13 +337,10 @@ async function apiRequest(request, env) {
     if (docs.some((item) => !validPath(item)) || collections.some((item) => !isRecord(item) || !validPath(item.path, false))) {
       throw new ApiError('invalid_argument', 'bad snapshot path');
     }
-    const docData = await Promise.all(docs.map((item) => getDocument(db, item)));
-    const collectionData = await Promise.all(collections.map((item) =>
-      listDocuments(db, item.path, item.where, Number(item.limit || 0))
-    ));
+    const snapshot = await snapshotDocuments(db, docs, collections);
     return jsonResponse({
-      docs: docs.map((item, index) => ({ path: item, data: docData[index] })),
-      collections: collections.map((item, index) => ({ path: item.path, docs: collectionData[index] })),
+      docs: docs.map((item, index) => ({ path: item, data: snapshot.docs[index] })),
+      collections: collections.map((item, index) => ({ path: item.path, docs: snapshot.collections[index] })),
     });
   }
   if (url.pathname === '/api/get') {

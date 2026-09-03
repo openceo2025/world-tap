@@ -666,6 +666,7 @@
     // Sites の Worker はイベントIDを再送できる。初回だけ現在位置から始め、
     // 25秒ごとのSSE再接続で全ドキュメントを読み直す負荷を避ける。
     var replayEnabled = typeof replayFrom === 'number' && isFinite(replayFrom) && replayFrom >= 0;
+    var SNAPSHOT_POLL_DELAY_MS = 100;
     var snapshotTimer = null;
     var snapshotBusy = false;
 
@@ -753,7 +754,7 @@
           console.warn('[snapshot sync]', e);
         }).then(function () {
           snapshotBusy = false;
-          if (replayEnabled) snapshotTimer = setTimeout(tick, 500);
+          if (replayEnabled) snapshotTimer = setTimeout(tick, SNAPSHOT_POLL_DELAY_MS);
         });
       };
       snapshotTimer = setTimeout(tick, 350);
@@ -808,8 +809,10 @@
       // 初回接続のURLにだけ since を付ける。EventSource の再接続では
       // 同じURLが使われるが、Worker側が Last-Event-ID を優先する。
     }
-    connect();
-    startSnapshotPolling();
+    // Sitesの公開エッジではSSEがバッファされる環境があるため、
+    // hosted時はSSEを開かず、一括snapshot同期を正規経路にする。
+    if (replayEnabled) startSnapshotPolling();
+    else connect();
 
     var api = {
       mode: mode || 'lan',
