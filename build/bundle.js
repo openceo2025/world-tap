@@ -71,7 +71,10 @@ console.log('wrote', out, (fs.statSync(out).size / 1024).toFixed(0) + ' KB');
 
 const site = path.join(root, 'index.html');
 fs.writeFileSync(site, standalone);
+const workerSite = path.join(root, 'dist/index.html');
+fs.writeFileSync(workerSite, standalone);
 if (fs.existsSync(path.join(root, 'og.png'))) {
   fs.copyFileSync(path.join(root, 'og.png'), path.join(root, 'dist/og.png'));
 }
 console.log('wrote', site, (fs.statSync(site).size / 1024).toFixed(0) + ' KB');
+console.log('wrote', workerSite, (fs.statSync(workerSite).size / 1024).toFixed(0) + ' KB');
