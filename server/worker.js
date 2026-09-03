@@ -291,6 +291,22 @@ async function apiRequest(request, env) {
     }
     return jsonResponse(await leaveRoom(db, roomId, pid, body.hostHash));
   }
+  if (url.pathname === '/api/snapshot') {
+    const docs = Array.isArray(body.docs) ? body.docs : [];
+    const collections = Array.isArray(body.collections) ? body.collections : [];
+    if (docs.length + collections.length > 32) throw new ApiError('invalid_argument', 'too many subscriptions');
+    if (docs.some((item) => !validPath(item)) || collections.some((item) => !isRecord(item) || !validPath(item.path, false))) {
+      throw new ApiError('invalid_argument', 'bad snapshot path');
+    }
+    const docData = await Promise.all(docs.map((item) => getDocument(db, item)));
+    const collectionData = await Promise.all(collections.map((item) =>
+      listDocuments(db, item.path, item.where, Number(item.limit || 0))
+    ));
+    return jsonResponse({
+      docs: docs.map((item, index) => ({ path: item, data: docData[index] })),
+      collections: collections.map((item, index) => ({ path: item.path, docs: collectionData[index] })),
+    });
+  }
   if (url.pathname === '/api/get') {
     if (!validPath(path)) throw new ApiError('invalid_argument', 'bad document path');
     return jsonResponse({ data: await getDocument(db, path) });

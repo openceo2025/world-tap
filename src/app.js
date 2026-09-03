@@ -666,6 +666,8 @@
     // Sites の Worker はイベントIDを再送できる。初回だけ現在位置から始め、
     // 25秒ごとのSSE再接続で全ドキュメントを読み直す負荷を避ける。
     var replayEnabled = typeof replayFrom === 'number' && isFinite(replayFrom) && replayFrom >= 0;
+    var snapshotTimer = null;
+    var snapshotBusy = false;
 
     function post(url, body) {
       return fetch(base + url, {
@@ -688,15 +690,73 @@
       var keys = Object.keys(l.docs).sort();
       l.cb(keys.map(function (k) { return l.docs[k]; }));
     }
+    function sameValue(a, b) {
+      return JSON.stringify(a) === JSON.stringify(b);
+    }
+    function replaceCol(l, rows) {
+      var next = {};
+      (rows || []).forEach(function (d) { next[d.__id] = d; });
+      var oldKeys = Object.keys(l.docs).sort(), newKeys = Object.keys(next).sort();
+      if (oldKeys.length === newKeys.length && oldKeys.every(function (k, i) {
+        return k === newKeys[i] && sameValue(l.docs[k], next[k]);
+      })) return;
+      l.docs = next;
+      emitCol(l);
+    }
     function refreshCol(l) {
-      return post('/api/list', { path: l.path }).then(function (r) {
-        l.docs = {};
-        (r.docs || []).forEach(function (d) { l.docs[d.__id] = d; });
-        emitCol(l);
+      return post('/api/list', { path: l.path, where: l.where, limit: l.limit }).then(function (r) {
+        replaceCol(l, r.docs || []);
       })['catch'](function (e) { if (l.err) l.err(e); });
     }
     function refreshDoc(l) {
-      return post('/api/get', { path: l.path }).then(function (r) { l.cb(r.data); })['catch'](function (e) { if (l.err) l.err(e); });
+      return post('/api/get', { path: l.path }).then(function (r) {
+        if (sameValue(l.data, r.data) && l.hasData) return;
+        l.data = r.data;
+        l.hasData = true;
+        l.cb(r.data);
+      })['catch'](function (e) { if (l.err) l.err(e); });
+    }
+    function snapshotSubscriptions() {
+      var docs = docListeners.map(function (l) { return l.path; });
+      var collections = colListeners.map(function (l) {
+        return { path: l.path, where: l.where, limit: l.limit };
+      });
+      if (!docs.length && !collections.length) return Promise.resolve();
+      return post('/api/snapshot', { docs: docs, collections: collections }).then(function (r) {
+        (r.docs || []).forEach(function (item) {
+          docListeners.forEach(function (l) {
+            if (l.path !== item.path) return;
+            if (sameValue(l.data, item.data) && l.hasData) return;
+            l.data = item.data;
+            l.hasData = true;
+            l.cb(item.data);
+          });
+        });
+        (r.collections || []).forEach(function (item) {
+          colListeners.forEach(function (l) {
+            if (l.path === item.path) replaceCol(l, item.docs || []);
+          });
+        });
+      });
+    }
+    function stopSnapshotPolling() {
+      if (snapshotTimer) { clearTimeout(snapshotTimer); snapshotTimer = null; }
+    }
+    function startSnapshotPolling() {
+      if (!replayEnabled || snapshotTimer) return;
+      var tick = function () {
+        snapshotTimer = null;
+        if (!replayEnabled || snapshotBusy) return;
+        snapshotBusy = true;
+        snapshotSubscriptions()['catch'](function (e) {
+          if (api.onStatus) api.onStatus(false);
+          console.warn('[snapshot sync]', e);
+        }).then(function () {
+          snapshotBusy = false;
+          if (replayEnabled) snapshotTimer = setTimeout(tick, 500);
+        });
+      };
+      snapshotTimer = setTimeout(tick, 350);
     }
     function dispatch(ev) {
       if (!ev || !ev.path) return;
@@ -705,7 +765,12 @@
         docListeners.forEach(refreshDoc);
         return;
       }
-      docListeners.forEach(function (l) { if (l.path === ev.path) l.cb(ev.data); });
+      docListeners.forEach(function (l) {
+        if (l.path !== ev.path) return;
+        l.data = ev.data;
+        l.hasData = true;
+        l.cb(ev.data);
+      });
       var c = colOf(ev.path), id = idOf(ev.path);
       colListeners.forEach(function (l) {
         if (l.path !== c) return;
@@ -722,11 +787,12 @@
         eventUrl += '?since=' + encodeURIComponent(Math.floor(replayFrom));
         replayFrom = null;
       }
-      try { es = new EventSource(eventUrl); } catch (e) { return; }
+      try { es = new EventSource(eventUrl); } catch (e) { startSnapshotPolling(); return; }
       es.addEventListener('hello', function () {
         var was = connected;
         connected = true;
         if (api.onStatus) api.onStatus(true);
+        if (replayEnabled) stopSnapshotPolling();
         if (!was) return;                     // 初回は各購読が自分で読み込む
         if (replayEnabled) return;            // WorkerはLast-Event-IDから欠落分を再送する
         colListeners.forEach(refreshCol);     // 再接続時は取り直して欠落を埋める
@@ -743,6 +809,7 @@
       // 同じURLが使われるが、Worker側が Last-Event-ID を優先する。
     }
     connect();
+    startSnapshotPolling();
 
     var api = {
       mode: mode || 'lan',
@@ -758,7 +825,7 @@
           del: function () { return post('/api/delete', { path: path }).then(function () {}); },
           acquire: function (o) { return post('/api/acquire', { path: path, holder: o.holder, ttlMs: o.ttlMs }); },
           onSnapshot: function (cb, err) {
-            var l = { path: path, cb: cb, err: err };
+            var l = { path: path, cb: cb, err: err, hasData: false };
             docListeners.push(l);
             refreshDoc(l);
             return function () { docListeners = docListeners.filter(function (x) { return x !== l; }); };
@@ -775,7 +842,7 @@
               .then(function (r) { return r.docs || []; });
           },
           onSnapshot: function (cb, err) {
-            var l = { path: path, cb: cb, err: err, docs: {} };
+            var l = { path: path, cb: cb, err: err, docs: {}, where: where, limit: lim };
             colListeners.push(l);
             refreshCol(l);
             return function () { colListeners = colListeners.filter(function (x) { return x !== l; }); };

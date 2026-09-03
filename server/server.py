@@ -381,6 +381,22 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('bad room or participant')
                 return self._json(store.leave_room(room_id, pid, body.get('hostHash')))
 
+            if path == '/api/snapshot':
+                docs = body.get('docs') if isinstance(body.get('docs'), list) else []
+                collections = body.get('collections') if isinstance(body.get('collections'), list) else []
+                if len(docs) + len(collections) > 32:
+                    raise ValueError('too many subscriptions')
+                if any(not valid_path(p) for p in docs):
+                    raise ValueError('bad snapshot path')
+                for item in collections:
+                    if not isinstance(item, dict) or not valid_path(item.get('path', ''), want_doc=False):
+                        raise ValueError('bad snapshot path')
+                return self._json({
+                    'docs': [{'path': p, 'data': store.get(p)} for p in docs],
+                    'collections': [{'path': item['path'], 'docs': store.list(item['path'], item.get('where'), int(item.get('limit') or 0))}
+                                    for item in collections],
+                })
+
             if path == '/api/set':
                 p, data = body.get('path', ''), body.get('data')
                 if not valid_path(p) or not isinstance(data, dict):
