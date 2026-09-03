@@ -14,6 +14,7 @@ const MAX_PATH_BYTES = 1000;
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
 const EVENT_KEEP = 5000;
 const ANSWER_PATH_RE = /^games\/[^/]+\/answers\/[^/]+$/;
+const SSE_FLUSH_PADDING = ' '.repeat(2048);
 const SEGMENT_RE = /^[A-Za-z0-9_.~:@+-]{1,200}$/;
 const encoder = new TextEncoder();
 
@@ -351,7 +352,9 @@ async function eventsResponse(request, env) {
       (async () => {
         try {
           const rev = await currentRevision(db);
-          controller.enqueue(encoder.encode(`retry: 2000\n\nevent: hello\ndata: ${JSON.stringify({ rev })}\n\n`));
+          // Sitesの公開エッジが小さいSSE先頭チャンクをバッファしないよう、
+          // 接続直後に2KiBのコメントを送り、EventSourceをすぐopenさせる。
+          controller.enqueue(encoder.encode(`: ${SSE_FLUSH_PADDING}\n\nretry: 2000\n\nevent: hello\ndata: ${JSON.stringify({ rev })}\n\n`));
           const deadline = Date.now() + 25000;
           while (!cancelled && !request.signal.aborted && Date.now() < deadline) {
             const result = await db.prepare(`
