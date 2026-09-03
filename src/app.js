@@ -125,6 +125,12 @@
   var START_LEAD_MS = 1400;     // 全クライアントが同時に開始できるよう、少し先の開始時刻を共有する
   var RESULT_GRACE_MS = 600;    // 締切後、回答の反映を待つ内部猶予（この間も回答は受け付けない）
   var MAX_PLAYERS = 20;
+  var HEARTBEAT_MS = 25000;      // 参加者が「まだ居る」ことを知らせる間隔
+  var PRESENCE_TTL_MS = 75000;   // これを過ぎたら離席とみなす
+  var GHOST_TTL_MS = 180000;     // これを過ぎた参加者は名簿から消す
+
+  function isActive(p) { return (nowMs() - (p.lastSeen || p.joinedAt || 0)) < PRESENCE_TTL_MS; }
+  function isGhost(p) { return (nowMs() - (p.lastSeen || p.joinedAt || 0)) > GHOST_TTL_MS; }
   var LEADERBOARD_KEEP = 400;   // 難易度ごとの保持件数（1ドキュメント 256KiB 制限に対し十分小さい）
 
   /* ===================================================================
@@ -754,6 +760,9 @@
       getParticipants: function (id) { return ad.col(partPath(id)).get(); },
       watchParticipants: function (id, cb, err) { return ad.col(partPath(id)).onSnapshot(cb, err); },
       putParticipant: function (id, p) { return ad.doc(partPath(id) + '/' + p.pid).set(p); },
+      touchParticipant: function (id, pid) {
+        return ad.doc(partPath(id) + '/' + pid).update({ lastSeen: nowMs() });
+      },
       removeParticipant: function (id, pid) { return ad.doc(partPath(id) + '/' + pid).del(); },
 
       createGame: function (g) { return ad.doc(gamePath(g.gameId)).set(g); },
@@ -971,6 +980,9 @@
     UI.bootSingle.appendChild(UI.bootLanErr);
     UI.bootLanJoin = el('button', 'btn primary big', '参加する');
     UI.bootSingle.appendChild(UI.bootLanJoin);
+    UI.bootLanForce = el('button', 'btn ghost small', '進行中のゲームを終了して参加する');
+    UI.bootLanForce.style.display = 'none';
+    UI.bootSingle.appendChild(UI.bootLanForce);
     UI.bootSingle.style.display = 'none';
     inner.appendChild(UI.bootSingle);
 
@@ -1093,11 +1105,14 @@
     var bar = el('div', 'qbar');
     var l = el('div', 'qbar-l');
     var qc = el('div');
+    UI.abortBtn = el('button', 'abort', 'ゲームを中断');
+    UI.abortBtn.style.display = 'none';
     UI.qCount = el('div', 'qcount');
     qc.appendChild(UI.qCount);
     UI.qDots = el('div', 'qdots');
     for (var i = 0; i < QUESTIONS_PER_GAME; i++) UI.qDots.appendChild(el('i'));
     qc.appendChild(UI.qDots);
+    qc.appendChild(UI.abortBtn);
     l.appendChild(qc);
     bar.appendChild(l);
 
@@ -1444,56 +1459,91 @@
     });
   }
 
+  /** 進行中のゲームを畳んでロビーへ戻す（ホスト操作・自動復旧の両方で使う） */
+  function resetRoomToLobby(code, room) {
+    var oldGid = room && room.gameId;
+    return S.store.updateRoom(code, {
+      phase: 'LOBBY', gameId: null, qIndex: 0, questionStartsAt: null, deadlineAt: null,
+      phaseRev: (room && room.phaseRev || 0) + 1, updatedAt: nowMs(), lastActiveAt: nowMs()
+    }).then(function () {
+      if (!oldGid) return null;
+      return S.store.deleteAnswers(oldGid).then(function () {
+        return S.store.deleteGame(oldGid)['catch'](function () {});
+      });
+    })['catch'](function () {});
+  }
+
+  /** タブを閉じたまま戻ってこない参加者を名簿から外す */
+  function pruneGhosts(code, participants) {
+    var ghosts = participants.filter(isGhost);
+    if (!ghosts.length) return Promise.resolve(participants);
+    return ghosts.reduce(function (chain, p) {
+      return chain.then(function () { return S.store.removeParticipant(code, p.pid)['catch'](function () {}); });
+    }, Promise.resolve()).then(function () {
+      return participants.filter(function (p) { return !isGhost(p); });
+    });
+  }
+
   /** LAN 用: 固定の部屋に入る。部屋が無ければ作り、最初の人がホストになる。 */
-  function joinSingleRoom(nickname) {
+  function joinSingleRoom(nickname, opts) {
+    opts = opts || {};
     var code = LAN_ROOM_ID;
     var stored = loadMe(code);
     var pid = (stored && stored.pid) || randId(12);
+    var roomRef = null;
     return S.store.lockRoom(code, pid, 6000)['catch'](function () { return { acquired: true }; })
       .then(function () { return S.store.getRoom(code); })
       .then(function (room) {
-        if (!room) {
-          // 最初の参加者が部屋を作り、ホストになる
-          var token = randId(16);
-          var fresh = {
-            roomId: code, hostHash: hashToken(token), phase: 'LOBBY', difficulty: 'medium',
-            gameId: null, qIndex: 0, questionStartsAt: null, deadlineAt: null,
-            phaseRev: 1, gameSeq: 0, createdAt: nowMs(), updatedAt: nowMs(), lastActiveAt: nowMs()
-          };
-          return S.store.createRoom(fresh).then(function () {
-            persistHostToken(code, token);
-            return { room: fresh, becomeHost: false };
+        if (room) { roomRef = room; return null; }
+        // 最初の参加者が部屋を作り、ホストになる
+        var token = randId(16);
+        roomRef = {
+          roomId: code, hostHash: hashToken(token), phase: 'LOBBY', difficulty: 'medium',
+          gameId: null, qIndex: 0, questionStartsAt: null, deadlineAt: null,
+          phaseRev: 1, gameSeq: 0, createdAt: nowMs(), updatedAt: nowMs(), lastActiveAt: nowMs()
+        };
+        persistHostToken(code, token);
+        return S.store.createRoom(roomRef);
+      })
+      .then(function () { return S.store.getParticipants(code); })
+      .then(function (ps) { return pruneGhosts(code, ps); })
+      .then(function (ps) {
+        var mine = stored ? ps.filter(function (p) { return p.pid === stored.pid; })[0] : null;
+        if (mine) { enterRoom(code); return null; }              // 復帰
+
+        var active = ps.filter(isActive);
+        var midGame = roomRef.phase !== 'LOBBY';
+        // 誰も居ないのにゲーム中のまま固まっている部屋は、黙って畳んでロビーへ戻す
+        var mustReset = midGame && (active.length === 0 || opts.force);
+        if (midGame && !mustReset) {
+          var err = new Error('現在ゲーム中です。次のゲームまでお待ちください');
+          err.canForce = true;
+          throw err;
+        }
+        if (ps.length >= MAX_PLAYERS) throw new Error('この部屋は' + MAX_PLAYERS + '人で満員です');
+        if (ps.filter(function (p) { return p.nickname === nickname; }).length) {
+          throw new Error('同じニックネームの人がすでにいます。別の名前にしてください');
+        }
+
+        var chain = mustReset ? resetRoomToLobby(code, roomRef) : Promise.resolve();
+        // ホスト不在なら引き継ぐ（全員が抜けたあとの再開に備える）
+        var hasHost = ps.filter(function (p) { return p.host && isActive(p); }).length > 0;
+        var takeHost = !hasHost;
+        if (takeHost) {
+          var token2 = randId(16);
+          persistHostToken(code, token2);
+          chain = chain.then(function () {
+            return S.store.updateRoom(code, { hostHash: hashToken(token2), updatedAt: nowMs(), lastActiveAt: nowMs() });
           });
         }
-        return { room: room, becomeHost: false };
-      })
-      .then(function (ctx) {
-        return S.store.getParticipants(code).then(function (ps) {
-          var mine = stored ? ps.filter(function (p) { return p.pid === stored.pid; })[0] : null;
-          if (mine) { enterRoom(code); return null; }              // 復帰
-          if (ctx.room.phase !== 'LOBBY') throw new Error('現在ゲーム中です。次のゲームまでお待ちください');
-          if (ps.length >= MAX_PLAYERS) throw new Error('この部屋は' + MAX_PLAYERS + '人で満員です');
-          if (ps.filter(function (p) { return p.nickname === nickname; }).length) {
-            throw new Error('同じニックネームの人がすでにいます。別の名前にしてください');
-          }
-          // ホスト不在なら引き継ぐ（全員が抜けたあとの再開に備える）
-          var hostless = ps.length > 0 && !ps.filter(function (p) { return p.host; }).length;
-          var takeHost = ps.length === 0 || hostless;
-          var chain = Promise.resolve();
-          if (takeHost) {
-            var token = randId(16);
-            persistHostToken(code, token);
-            chain = S.store.updateRoom(code, { hostHash: hashToken(token), updatedAt: nowMs(), lastActiveAt: nowMs() });
-          }
-          var idx = ps.reduce(function (m, p) { return Math.max(m, p.joinIndex || 0); }, 0) + (ps.length ? 1 : 0);
-          persistMe(code, { pid: pid, nickname: nickname });
-          return chain.then(function () {
-            return S.store.putParticipant(code, {
-              pid: pid, nickname: nickname, joinedAt: nowMs(), joinIndex: idx,
-              host: takeHost || ps.length === 0, lastSeen: nowMs()
-            });
-          }).then(function () { enterRoom(code); });
-        });
+        var idx = ps.reduce(function (m, p) { return Math.max(m, p.joinIndex || 0); }, 0) + (ps.length ? 1 : 0);
+        persistMe(code, { pid: pid, nickname: nickname });
+        return chain.then(function () {
+          return S.store.putParticipant(code, {
+            pid: pid, nickname: nickname, joinedAt: nowMs(), joinIndex: idx,
+            host: takeHost, lastSeen: nowMs()
+          });
+        }).then(function () { enterRoom(code); });
       });
   }
 
@@ -1553,10 +1603,35 @@
       render();
     }, onStoreError);
     watchLeaderboards();
+    startHeartbeat();
     render();
   }
 
+  /* 参加者の生存通知。これが途切れた人は離席扱いになり、
+     全員が離席した部屋は次の参加者が自動でロビーへ戻す。 */
+  function startHeartbeat() {
+    stopHeartbeat();
+    var beat = function () {
+      if (!S.roomId || !S.me) return;
+      S.store.touchParticipant(S.roomId, S.me.pid)['catch'](function () {
+        // ドキュメントが消えていた場合は作り直す（掃除とすれ違ったとき）
+        if (!S.roomId || !S.me) return;
+        var mine = S.participants.filter(function (p) { return p.pid === S.me.pid; })[0];
+        S.store.putParticipant(S.roomId, {
+          pid: S.me.pid, nickname: S.me.nickname, joinedAt: (mine && mine.joinedAt) || nowMs(),
+          joinIndex: (mine && mine.joinIndex) || 0, host: !!S.isHost, lastSeen: nowMs()
+        })['catch'](function () {});
+      });
+    };
+    beat();
+    S.hb = setInterval(beat, HEARTBEAT_MS);
+  }
+  function stopHeartbeat() {
+    if (S.hb) { clearInterval(S.hb); S.hb = null; }
+  }
+
   function teardownRoom() {
+    stopHeartbeat();
     ['room', 'parts', 'game', 'answers'].forEach(function (k) {
       if (S.unsub[k]) { try { S.unsub[k](); } catch (e) {} S.unsub[k] = null; }
     });
@@ -2022,6 +2097,10 @@
     var qids = (S.game && S.game.qids) || [];
     var target = qids[idx];
 
+    UI.abortBtn.style.display = S.isHost ? '' : 'none';
+    if (!S.abortArmed) UI.abortBtn.textContent = 'ゲームを中断';
+    UI.abortBtn.classList.toggle('armed', !!S.abortArmed);
+
     UI.qCount.textContent = '';
     UI.qCount.appendChild(document.createTextNode('第 '));
     UI.qCount.appendChild(el('b', null, String(idx + 1)));
@@ -2351,11 +2430,23 @@
       if (!v.ok) { UI.bootLanErr.textContent = v.msg; return; }
       if (!S.ready) { UI.bootLanErr.textContent = '接続中です。少し待ってからもう一度お試しください'; return; }
       S.busy = true; updateBootButtons();
+      UI.bootLanForce.style.display = 'none';
       joinSingleRoom(v.value)['catch'](function (e) {
         UI.bootLanErr.textContent = e.message || '参加できませんでした';
+        if (e && e.canForce) UI.bootLanForce.style.display = '';
       }).then(function () { S.busy = false; updateBootButtons(); });
     });
     UI.bootLanNick.addEventListener('keydown', function (e) { if (e.key === 'Enter') UI.bootLanJoin.click(); });
+    UI.bootLanForce.addEventListener('click', function () {
+      var v = validNick(UI.bootLanNick.value);
+      if (!v.ok) { UI.bootLanErr.textContent = v.msg; return; }
+      UI.bootLanErr.textContent = '';
+      UI.bootLanForce.style.display = 'none';
+      S.busy = true; updateBootButtons();
+      joinSingleRoom(v.value, { force: true })['catch'](function (e) {
+        UI.bootLanErr.textContent = e.message || '参加できませんでした';
+      }).then(function () { S.busy = false; updateBootButtons(); });
+    });
 
     UI.bootJoin.addEventListener('click', function () {
       var v = validNick(UI.bootNick.value);
@@ -2400,6 +2491,26 @@
         window.history.replaceState({}, '', u.toString());
       } catch (e) {}
       render();
+    });
+
+    // 中断は誤爆すると全員のゲームが終わるので、2回押しで確定させる
+    UI.abortBtn.addEventListener('click', function () {
+      if (!S.isHost) return;
+      if (!S.abortArmed) {
+        S.abortArmed = true;
+        UI.abortBtn.textContent = 'もう一度押すと中断';
+        UI.abortBtn.classList.add('armed');
+        clearTimeout(S.abortTO);
+        S.abortTO = setTimeout(function () {
+          S.abortArmed = false;
+          UI.abortBtn.textContent = 'ゲームを中断';
+          UI.abortBtn.classList.remove('armed');
+        }, 4000);
+        return;
+      }
+      clearTimeout(S.abortTO);
+      S.abortArmed = false;
+      resetRoomToLobby(S.roomId, S.room);
     });
 
     UI.zoomIn.addEventListener('click', function () { worldMap.zoomBy(1.5); });
