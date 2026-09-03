@@ -309,10 +309,16 @@ async function eventsResponse(request, env) {
 
 async function staticRequest(request, env) {
   if (env.ASSETS && typeof env.ASSETS.fetch === 'function') {
-    const response = await env.ASSETS.fetch(request);
+    const url = new URL(request.url);
+    // The Sites asset binding is path-based; resolve the friendly root route
+    // explicitly so a plain static index is served by every asset runtime.
+    const assetRequest = url.pathname === '/'
+      ? new Request(new URL('/index.html', request.url), request)
+      : request;
+    const response = await env.ASSETS.fetch(assetRequest);
     // Social crawlers expect an absolute OG image URL.  Derive it from the
     // trusted request origin at the edge rather than baking in a guessed host.
-    if (request.method === 'GET' && new URL(request.url).pathname === '/' && response.ok) {
+    if (request.method === 'GET' && url.pathname === '/' && response.ok) {
       const html = await response.text();
       const origin = new URL(request.url).origin;
       const rewritten = html.replaceAll('content="/og.png"', `content="${origin}/og.png"`);
