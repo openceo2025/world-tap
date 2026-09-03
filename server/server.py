@@ -165,6 +165,56 @@ class Store:
                 self._emit(path, None)
             return existed
 
+    def leave_room(self, room_id, pid, host_hash=None):
+        """参加者を退出させ、ホストなら部屋をロビーへ戻す。
+
+        pagehide/sendBeacon からも呼ばれるため、ホスト離脱とゲームの
+        一時データ削除を同じロック内で扱い、残った参加者を詰ませない。
+        """
+        room_path = 'rooms/' + room_id
+        part_path = room_path + '/participants/' + pid
+        with self.lock:
+            participant = self.docs.get(part_path)
+            if participant is None:
+                return {'left': False, 'hostReleased': False, 'gameReset': False}
+            room = self.docs.get(room_path)
+            is_host = bool(
+                room and host_hash and room.get('hostHash') == host_hash
+                and (room.get('hostPid') == pid or (not room.get('hostPid') and participant.get('host')))
+            )
+            self.docs.pop(part_path, None)
+            self.leases.pop(part_path, None)
+            self._emit(part_path, None)
+
+            old_gid = room.get('gameId') if is_host and room else None
+            if is_host:
+                next_room = dict(room)
+                next_room.update({
+                    'hostPid': None,
+                    'hostHash': None,
+                    'hostEpoch': int(room.get('hostEpoch') or 0) + 1,
+                    'phase': 'LOBBY',
+                    'gameId': None,
+                    'qIndex': 0,
+                    'questionStartsAt': None,
+                    'deadlineAt': None,
+                    'phaseRev': int(room.get('phaseRev') or 0) + 1,
+                    'updatedAt': int(time.time() * 1000),
+                    'lastActiveAt': int(time.time() * 1000),
+                    'hostGoneAt': int(time.time() * 1000),
+                })
+                self.docs[room_path] = next_room
+                self._emit(room_path, next_room)
+
+                if old_gid:
+                    game_prefix = 'games/' + old_gid
+                    for p in list(self.docs.keys()):
+                        if p == game_prefix or p.startswith(game_prefix + '/'):
+                            self.docs.pop(p, None)
+                            self.leases.pop(p, None)
+                            self._emit(p, None)
+            return {'left': True, 'hostReleased': is_host, 'gameReset': bool(old_gid)}
+
     def list(self, prefix, where=None, limit=0):
         """コレクション直下のドキュメントを返す（孫は含めない）。"""
         head = prefix + '/'
@@ -301,7 +351,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == '/api/ping':
-            return self._json({'ok': True, 'rev': self.server.store.rev, 'time': int(time.time() * 1000)})
+            return self._json({'ok': True, 'mode': 'shared', 'rev': self.server.store.rev, 'time': int(time.time() * 1000)})
         if path == '/api/events':
             return self._events()
         return self._static(path)
@@ -320,6 +370,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not valid_path(p):
                     raise ValueError('bad document path')
                 return self._json({'data': store.get(p)})
+
+            if path == '/api/leave':
+                room_id = str(body.get('roomId') or '').upper()
+                pid = str(body.get('pid') or '')
+                if not re.match(r'^[A-Z0-9]{4}$', room_id) or not SEGMENT_RE.match(pid):
+                    raise ValueError('bad room or participant')
+                return self._json(store.leave_room(room_id, pid, body.get('hostHash')))
 
             if path == '/api/set':
                 p, data = body.get('path', ''), body.get('data')

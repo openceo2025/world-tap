@@ -149,6 +149,60 @@ async function deleteDocument(db, path) {
   return true;
 }
 
+async function leaveRoom(db, roomId, pid, hostHash) {
+  const roomPath = `rooms/${roomId}`;
+  const partPath = `${roomPath}/participants/${pid}`;
+  const participant = await getDocument(db, partPath);
+  if (!participant) return { left: false, hostReleased: false, gameReset: false };
+
+  const room = await getDocument(db, roomPath);
+  const isHost = Boolean(
+    room && hostHash && room.hostHash === hostHash
+      && (room.hostPid === pid || (!room.hostPid && participant.host))
+  );
+  const now = Date.now();
+  const statements = [
+    db.prepare('DELETE FROM documents WHERE path = ?1').bind(partPath),
+    db.prepare('DELETE FROM leases WHERE path = ?1').bind(partPath),
+    ...eventStatements(db, partPath, null, now),
+  ];
+  const oldGid = isHost && room ? room.gameId : null;
+
+  if (isHost) {
+    const nextRoom = {
+      ...room,
+      hostPid: null,
+      hostHash: null,
+      hostEpoch: Number(room.hostEpoch || 0) + 1,
+      phase: 'LOBBY',
+      gameId: null,
+      qIndex: 0,
+      questionStartsAt: null,
+      deadlineAt: null,
+      phaseRev: Number(room.phaseRev || 0) + 1,
+      updatedAt: now,
+      lastActiveAt: now,
+      hostGoneAt: now,
+    };
+    statements.push(
+      db.prepare('UPDATE documents SET data = ?1, updated_at = ?2 WHERE path = ?3')
+        .bind(JSON.stringify(nextRoom), now, roomPath),
+      ...eventStatements(db, roomPath, nextRoom, now),
+    );
+    if (oldGid) {
+      const gamePrefix = `games/${oldGid}`;
+      statements.push(
+        db.prepare('DELETE FROM documents WHERE path = ?1 OR path LIKE ?2')
+          .bind(gamePrefix, `${gamePrefix}/%`),
+        db.prepare('DELETE FROM leases WHERE path = ?1 OR path LIKE ?2')
+          .bind(gamePrefix, `${gamePrefix}/%`),
+      );
+    }
+  }
+  await db.batch(statements);
+  return { left: true, hostReleased: isHost, gameReset: Boolean(oldGid) };
+}
+
 function compareValue(actual, operator, expected) {
   try {
     if (operator === '==') return actual === expected;
@@ -222,6 +276,14 @@ async function apiRequest(request, env) {
 
   const body = await readJson(request);
   const path = body.path || '';
+  if (url.pathname === '/api/leave') {
+    const roomId = String(body.roomId || '').toUpperCase();
+    const pid = String(body.pid || '');
+    if (!/^[A-Z0-9]{4}$/.test(roomId) || !SEGMENT_RE.test(pid)) {
+      throw new ApiError('invalid_argument', 'bad room or participant');
+    }
+    return jsonResponse(await leaveRoom(db, roomId, pid, body.hostHash));
+  }
   if (url.pathname === '/api/get') {
     if (!validPath(path)) throw new ApiError('invalid_argument', 'bad document path');
     return jsonResponse({ data: await getDocument(db, path) });

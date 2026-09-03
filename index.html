@@ -1065,9 +1065,6 @@ button { font: inherit; color: inherit; }
   // Artifact は iframe 内で表示されるため、共有できる URL を自前で作れない場合がある。
   // その場合はルームコードの共有に一本化する。
   var FRAMED = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
-  // LAN サーバー運用では部屋を作る概念を無くし、全員が同じ部屋に入る。
-  var LAN_ROOM_ID = 'LAN';
-  function isSingleRoom() { return !!(S.store && S.store.mode === 'lan'); }
   // 検証用フラグ。付けるとタブ単位で別プレイヤーとして参加できる。
   var DEV_SEAT = window.location.search.indexOf('dev=1') >= 0;
 
@@ -1610,9 +1607,9 @@ button { font: inherit; color: inherit; }
     };
   }
 
-  /* ---- Python バックエンド（LAN サーバー）用アダプタ ----
+  /* ---- HTTP バックエンド（Python LAN / Sites Worker）用アダプタ ----
      REST で読み書きし、変更は Server-Sent Events で受け取る。
-     ArtifactAdapter / LocalAdapter と同じ形なので、上位のゲームコードは何も変わらない。 */
+     どちらも同じ共有ドキュメントストア契約なので、ゲームコードは共通。 */
   function HttpAdapter(base, mode) {
     var docListeners = [];
     var colListeners = [];
@@ -1690,6 +1687,9 @@ button { font: inherit; color: inherit; }
     var api = {
       mode: mode || 'lan',
       onStatus: null,
+      leaveRoom: function (roomId, pid, hostHash) {
+        return post('/api/leave', { roomId: roomId, pid: pid, hostHash: hostHash || null });
+      },
       doc: function (path) {
         return {
           get: function () { return post('/api/get', { path: path }).then(function (r) { return r.data; }); },
@@ -1739,8 +1739,8 @@ button { font: inherit; color: inherit; }
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
           clearTimeout(to);
-          // Python は従来どおり LAN の単一ルーム、Sites Worker は複数ルーム。
-          finish(j && j.ok ? HttpAdapter('', j.mode === 'hosted' ? 'shared' : 'lan') : null);
+          // Python LAN と Sites Worker は同じ共有ドキュメントストア契約で動く。
+          finish(j && j.ok ? HttpAdapter('', (j.mode === 'shared' || j.mode === 'hosted') ? 'shared' : 'lan') : null);
         })
         ['catch'](function () { clearTimeout(to); finish(null); });
     });
@@ -1785,6 +1785,9 @@ button { font: inherit; color: inherit; }
       watchRoom: function (id, cb, err) { return ad.doc(roomPath(id)).onSnapshot(cb, err); },
       lockRoom: function (id, holder, ttl) { return ad.doc(roomPath(id)).acquire({ holder: holder, ttlMs: ttl || 8000 }); },
       deleteRoom: function (id) { return ad.doc(roomPath(id)).del(); },
+      leaveRoom: function (id, pid, hostHash) {
+        return typeof ad.leaveRoom === 'function' ? ad.leaveRoom(id, pid, hostHash) : Promise.resolve(null);
+      },
 
       getParticipants: function (id) { return ad.col(partPath(id)).get(); },
       watchParticipants: function (id, cb, err) { return ad.col(partPath(id)).onSnapshot(cb, err); },
@@ -1972,7 +1975,7 @@ button { font: inherit; color: inherit; }
     // 作る
     var c1 = el('div', 'boot-col card');
     c1.appendChild(el('h2', null, 'ルームを作る'));
-    c1.appendChild(el('p', 'hint', 'あなたがホストになります。ルームコードを仲間に伝えて集合。ホストも一緒にプレイできます。'));
+    c1.appendChild(el('p', 'hint', 'あなたがホストになります。作成後の参加URLを仲間に共有できます。ホストも一緒にプレイできます。'));
     c1.appendChild(el('div', 'label', 'ニックネーム'));
     UI.bootHostNick = el('input', 'field');
     UI.bootHostNick.type = 'text'; UI.bootHostNick.maxLength = 40; UI.bootHostNick.placeholder = '例：地理王';
@@ -1986,7 +1989,7 @@ button { font: inherit; color: inherit; }
     // 参加
     var c2 = el('div', 'boot-col card');
     c2.appendChild(el('h2', null, 'ルームに参加'));
-    c2.appendChild(el('p', 'hint', '共有されたルームコード（4文字）を入力してください。'));
+    c2.appendChild(el('p', 'hint', '共有URLを開くか、共有されたルームコード（4文字）を入力してください。'));
     c2.appendChild(el('div', 'label', 'ルームコード'));
     UI.bootCode = el('input', 'field code');
     UI.bootCode.type = 'text'; UI.bootCode.maxLength = 4; UI.bootCode.placeholder = 'ABCD';
@@ -2004,24 +2007,6 @@ button { font: inherit; color: inherit; }
 
     UI.bootCols = cols;
     inner.appendChild(cols);
-
-    // LAN 用: ニックネームを入れて参加するだけの単一カード
-    UI.bootSingle = el('div', 'boot-col card boot-single');
-    UI.bootSingle.appendChild(el('h2', null, '参加する'));
-    UI.bootSingle.appendChild(el('p', 'hint', 'ニックネームを入れて参加してください。全員が同じ部屋に入ります。'));
-    UI.bootSingle.appendChild(el('div', 'label', 'ニックネーム'));
-    UI.bootLanNick = el('input', 'field');
-    UI.bootLanNick.type = 'text'; UI.bootLanNick.maxLength = 40; UI.bootLanNick.placeholder = '例：地理王';
-    UI.bootSingle.appendChild(UI.bootLanNick);
-    UI.bootLanErr = el('div', 'err');
-    UI.bootSingle.appendChild(UI.bootLanErr);
-    UI.bootLanJoin = el('button', 'btn primary big', '参加する');
-    UI.bootSingle.appendChild(UI.bootLanJoin);
-    UI.bootLanForce = el('button', 'btn ghost small', '進行中のゲームを終了して参加する');
-    UI.bootLanForce.style.display = 'none';
-    UI.bootSingle.appendChild(UI.bootLanForce);
-    UI.bootSingle.style.display = 'none';
-    inner.appendChild(UI.bootSingle);
 
     var foot = el('div', 'hint');
     foot.style.textAlign = 'center';
@@ -2055,15 +2040,6 @@ button { font: inherit; color: inherit; }
     rc.appendChild(sr);
     UI.lbRoomCard = rc;
     left.appendChild(rc);
-
-    // LAN 用: 参加URLだけを見せるカード
-    UI.lbLanCard = el('div', 'card roomcode');
-    UI.lbLanCard.appendChild(el('div', 'label', '参加用アドレス'));
-    UI.lbLanUrl = el('div', 'lanurl', '');
-    UI.lbLanCard.appendChild(UI.lbLanUrl);
-    UI.lbLanCard.appendChild(el('div', 'hint', '同じWi-Fiのブラウザでこのアドレスを開くと参加できます'));
-    UI.lbLanCard.style.display = 'none';
-    left.appendChild(UI.lbLanCard);
 
     var dc = el('div', 'card');
     dc.style.padding = '18px';
@@ -2366,6 +2342,9 @@ button { font: inherit; color: inherit; }
     me: null,              // {pid, nickname}
     hostToken: null,
     isHost: false,
+    hostRecoveryBusy: false,
+    leaving: false,
+    unloadSent: false,
     knownRev: -1,
     clockOffset: 0,        // ホスト時計 - 自分の時計（ms）
     offsetSamples: [],
@@ -2429,7 +2408,7 @@ button { font: inherit; color: inherit; }
 
   /* ---- 参加・作成 ---- */
   // 参加者ID / ホストトークンはタブの sessionStorage を優先し、localStorage を控えに使う。
-  // リロードしても同じ参加者として復帰でき（#54/#55）、
+  // 明示的な参加URLでリロードしたときだけ同じ参加者として復帰できる。
   // 開発モードでは同一ブラウザの別タブを別プレイヤーとして扱える。
   function readIdent(key) {
     try { var v = sessionStorage.getItem(key); if (v) return v; } catch (e) {}
@@ -2472,7 +2451,9 @@ button { font: inherit; color: inherit; }
       if (existing) return createRoom(nickname);   // 衝突したら引き直し
       var room = {
         roomId: code,
+        hostPid: pid,
         hostHash: hashToken(token),
+        hostEpoch: 1,
         phase: 'LOBBY',
         difficulty: 'medium',
         gameId: null,
@@ -2502,7 +2483,7 @@ button { font: inherit; color: inherit; }
     });
   }
 
-  /** 進行中のゲームを畳んでロビーへ戻す（ホスト操作・自動復旧の両方で使う） */
+  /** 進行中のゲームを畳んでロビーへ戻す。 */
   function resetRoomToLobby(code, room) {
     var oldGid = room && room.gameId;
     return S.store.updateRoom(code, {
@@ -2527,67 +2508,102 @@ button { font: inherit; color: inherit; }
     });
   }
 
-  /** LAN 用: 固定の部屋に入る。部屋が無ければ作り、最初の人がホストになる。 */
-  function joinSingleRoom(nickname, opts) {
-    opts = opts || {};
-    var code = LAN_ROOM_ID;
-    var stored = loadMe(code);
-    var pid = (stored && stored.pid) || randId(12);
-    var roomRef = null;
-    return S.store.lockRoom(code, pid, 6000)['catch'](function () { return { acquired: true }; })
-      .then(function () { return S.store.getRoom(code); })
-      .then(function (room) {
-        if (room) { roomRef = room; return null; }
-        // 最初の参加者が部屋を作り、ホストになる
-        var token = randId(16);
-        roomRef = {
-          roomId: code, hostHash: hashToken(token), phase: 'LOBBY', difficulty: 'medium',
-          gameId: null, qIndex: 0, questionStartsAt: null, deadlineAt: null,
-          phaseRev: 1, gameSeq: 0, createdAt: nowMs(), updatedAt: nowMs(), lastActiveAt: nowMs()
-        };
-        persistHostToken(code, token);
-        return S.store.createRoom(roomRef);
-      })
-      .then(function () { return S.store.getParticipants(code); })
-      .then(function (ps) { return pruneGhosts(code, ps); })
-      .then(function (ps) {
-        var mine = stored ? ps.filter(function (p) { return p.pid === stored.pid; })[0] : null;
-        if (mine) { enterRoom(code); return null; }              // 復帰
+  function hostParticipant(room, participants) {
+    var p = room && room.hostPid && participants.filter(function (x) { return x.pid === room.hostPid; })[0];
+    if (p) return p;
+    return participants.filter(function (x) { return x.host; })[0] || null;
+  }
 
-        var active = ps.filter(isActive);
-        var midGame = roomRef.phase !== 'LOBBY';
-        // 誰も居ないのにゲーム中のまま固まっている部屋は、黙って畳んでロビーへ戻す
-        var mustReset = midGame && (active.length === 0 || opts.force);
-        if (midGame && !mustReset) {
-          var err = new Error('現在ゲーム中です。次のゲームまでお待ちください');
-          err.canForce = true;
-          throw err;
-        }
-        if (ps.length >= MAX_PLAYERS) throw new Error('この部屋は' + MAX_PLAYERS + '人で満員です');
-        if (ps.filter(function (p) { return p.nickname === nickname; }).length) {
-          throw new Error('同じニックネームの人がすでにいます。別の名前にしてください');
-        }
+  function hasActiveHost(room, participants) {
+    var p = hostParticipant(room, participants || []);
+    return !!(p && isActive(p));
+  }
 
-        var chain = mustReset ? resetRoomToLobby(code, roomRef) : Promise.resolve();
-        // ホスト不在なら引き継ぐ（全員が抜けたあとの再開に備える）
-        var hasHost = ps.filter(function (p) { return p.host && isActive(p); }).length > 0;
-        var takeHost = !hasHost;
-        if (takeHost) {
-          var token2 = randId(16);
-          persistHostToken(code, token2);
-          chain = chain.then(function () {
-            return S.store.updateRoom(code, { hostHash: hashToken(token2), updatedAt: nowMs(), lastActiveAt: nowMs() });
-          });
+  function hostCandidate(participants) {
+    return participants.filter(isActive).slice().sort(function (a, b) {
+      return (a.joinIndex || 0) - (b.joinIndex || 0) || String(a.pid).localeCompare(String(b.pid));
+    })[0] || null;
+  }
+
+  function abandonedRoomPatch(room) {
+    var t = nowMs();
+    return {
+      hostPid: null, hostHash: null, hostEpoch: (room.hostEpoch || 0) + 1,
+      phase: 'LOBBY', gameId: null, qIndex: 0, questionStartsAt: null, deadlineAt: null,
+      phaseRev: (room.phaseRev || 0) + 1, updatedAt: t, lastActiveAt: t, hostGoneAt: t
+    };
+  }
+
+  function discardGameData(gid) {
+    if (!gid) return Promise.resolve();
+    return S.store.deleteAnswers(gid).then(function () {
+      return S.store.deleteGame(gid)['catch'](function () {});
+    });
+  }
+
+  /** ホスト不在を検知した全クライアントが同じルールで部屋を救出する。 */
+  function recoverHostIfNeeded() {
+    if (S.hostRecoveryBusy || S.leaving || !S.roomId || !S.room || !S.me) return Promise.resolve(false);
+    if (hasActiveHost(S.room, S.participants)) return Promise.resolve(false);
+    if (!S.participants.filter(isActive).length) return Promise.resolve(false);
+
+    var rid = S.roomId;
+    S.hostRecoveryBusy = true;
+    return S.store.lockRoom(rid, S.me.pid + ':host-recovery', 10000).then(function (lock) {
+      if (!lock || lock.acquired === false) return false;
+      return Promise.all([S.store.getRoom(rid), S.store.getParticipants(rid)]).then(function (pair) {
+        var room = pair[0], participants = pair[1] || [];
+        if (!room || hasActiveHost(room, participants)) return false;
+
+        var candidate = hostCandidate(participants);
+        var oldGid = room.gameId;
+        var patch = abandonedRoomPatch(room);
+        var newToken = null;
+        if (candidate && S.me && candidate.pid === S.me.pid) {
+          newToken = randId(16);
+          patch.hostPid = S.me.pid;
+          patch.hostHash = hashToken(newToken);
         }
-        var idx = ps.reduce(function (m, p) { return Math.max(m, p.joinIndex || 0); }, 0) + (ps.length ? 1 : 0);
-        persistMe(code, { pid: pid, nickname: nickname });
-        return chain.then(function () {
-          return S.store.putParticipant(code, {
-            pid: pid, nickname: nickname, joinedAt: nowMs(), joinIndex: idx,
-            host: takeHost, lastSeen: nowMs()
+        return S.store.updateRoom(rid, patch).then(function () {
+          if (!candidate || candidate.pid !== S.me.pid) return null;
+          persistHostToken(rid, newToken);
+          S.hostToken = newToken;
+          S.isHost = true;
+          return S.store.putParticipant(rid, {
+            pid: S.me.pid, nickname: S.me.nickname, joinedAt: candidate.joinedAt || nowMs(),
+            joinIndex: candidate.joinIndex || 0, host: true, lastSeen: nowMs()
           });
-        }).then(function () { enterRoom(code); });
+        }).then(function () {
+          return discardGameData(oldGid);
+        }).then(function () { return true; });
       });
+    })['catch'](function (e) {
+      console.warn('[host-recovery]', e);
+      return false;
+    }).then(function (result) {
+      S.hostRecoveryBusy = false;
+      render();
+      return result;
+    });
+  }
+
+  /** 新規参加・明示URLからの復帰前に、死んだホストのゲームを畳む。 */
+  function prepareRoomForJoin(code, initialRoom, initialParticipants) {
+    if (hasActiveHost(initialRoom, initialParticipants)) {
+      return Promise.resolve(initialRoom);
+    }
+    return S.store.lockRoom(code, 'join-recovery:' + randId(8), 10000).then(function (lock) {
+      if (!lock || lock.acquired === false) throw new Error('ルームの状態を確認できません。もう一度お試しください');
+      return Promise.all([S.store.getRoom(code), S.store.getParticipants(code)]).then(function (pair) {
+        var room = pair[0], participants = pair[1] || [];
+        if (!room) throw new Error('ルームが見つかりません');
+        if (hasActiveHost(room, participants)) return room;
+        var oldGid = room.gameId;
+        return S.store.updateRoom(code, abandonedRoomPatch(room)).then(function () {
+          return discardGameData(oldGid);
+        }).then(function () { return S.store.getRoom(code); });
+      });
+    });
   }
 
   function joinRoom(code, nickname) {
@@ -2598,27 +2614,29 @@ button { font: inherit; color: inherit; }
       var stored = loadMe(code);
       return S.store.getParticipants(code).then(function (ps) {
         var mine = stored ? ps.filter(function (p) { return p.pid === stored.pid; })[0] : null;
-        if (mine) { enterRoom(code); return; }   // 復帰
-        if (room.phase !== 'LOBBY') throw new Error('現在ゲーム中です。次のゲームまでお待ちください');
-        if (ps.length >= MAX_PLAYERS) throw new Error('このルームは' + MAX_PLAYERS + '人で満員です');
-        var dup = ps.filter(function (p) { return p.nickname === nickname; }).length > 0;
-        if (dup) throw new Error('同じニックネームの人がすでにいます。別の名前にしてください');
-        var pid = randId(12);
-        var holder = pid;
-        return S.store.lockRoom(code, holder, 5000)['catch'](function () { return { acquired: true }; })
-          .then(function () { return S.store.getParticipants(code); })
-          .then(function (ps2) {
-            if (ps2.length >= MAX_PLAYERS) throw new Error('このルームは' + MAX_PLAYERS + '人で満員です');
-            if (ps2.filter(function (p) { return p.nickname === nickname; }).length) {
-              throw new Error('同じニックネームの人がすでにいます。別の名前にしてください');
-            }
-            var idx = ps2.reduce(function (m, p) { return Math.max(m, p.joinIndex || 0); }, 0) + 1;
-            var me = { pid: pid, nickname: nickname };
-            persistMe(code, me);
-            return S.store.putParticipant(code, {
-              pid: pid, nickname: nickname, joinedAt: nowMs(), joinIndex: idx, host: false, lastSeen: nowMs()
-            });
-          }).then(function () { enterRoom(code); });
+        return prepareRoomForJoin(code, room, ps).then(function () {
+          if (mine) { enterRoom(code); return; }   // URLを明示した復帰だけ許可する
+          return S.store.getRoom(code).then(function (room2) {
+            if (!room2) throw new Error('ルームが見つかりません');
+            if (room2.phase !== 'LOBBY') throw new Error('現在ゲーム中です。次のゲームまでお待ちください');
+            var pid = randId(12);
+            return S.store.lockRoom(code, pid, 5000).then(function (lock) {
+              if (!lock || lock.acquired === false) throw new Error('参加処理が混み合っています。もう一度お試しください');
+              return S.store.getParticipants(code);
+            }).then(function (ps2) {
+              if (ps2.length >= MAX_PLAYERS) throw new Error('このルームは' + MAX_PLAYERS + '人で満員です');
+              if (ps2.filter(function (p) { return p.nickname === nickname; }).length) {
+                throw new Error('同じニックネームの人がすでにいます。別の名前にしてください');
+              }
+              var idx = ps2.reduce(function (m, p) { return Math.max(m, p.joinIndex || 0); }, 0) + 1;
+              var me = { pid: pid, nickname: nickname };
+              persistMe(code, me);
+              return S.store.putParticipant(code, {
+                pid: pid, nickname: nickname, joinedAt: nowMs(), joinIndex: idx, host: false, lastSeen: nowMs()
+              });
+            }).then(function () { enterRoom(code); });
+          });
+        });
       });
     });
   }
@@ -2633,17 +2651,19 @@ button { font: inherit; color: inherit; }
     S.offsetSamples = [];
     S.clockOffset = 0;
     S.myAnswers = {};
+    S.leaving = false;
+    S.unloadSent = false;
     try {
       var u = new URL(window.location.href);
       u.searchParams.set('room', code);
       window.history.replaceState({}, '', u.toString());
     } catch (e) { /* iframe 内で失敗しても致命的ではない */ }
 
-    writeIdent('wq.lastRoom', code);
     S.unsub.room = S.store.watchRoom(code, onRoom, onStoreError);
     S.unsub.parts = S.store.watchParticipants(code, function (rows) {
       S.participants = rows.slice().sort(function (a, b) { return (a.joinIndex || 0) - (b.joinIndex || 0); });
       render();
+      recoverHostIfNeeded();
     }, onStoreError);
     watchLeaderboards();
     startHeartbeat();
@@ -2671,6 +2691,74 @@ button { font: inherit; color: inherit; }
   }
   function stopHeartbeat() {
     if (S.hb) { clearInterval(S.hb); S.hb = null; }
+  }
+
+  function clearRoomUrl() {
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams['delete']('room');
+      window.history.replaceState({}, '', u.toString());
+    } catch (e) {}
+  }
+
+  function finishLeavingRoom(rid) {
+    clearIdent('wq.me.' + rid);
+    clearIdent('wq.host.' + rid);
+    clearIdent('wq.lastRoom');
+    teardownRoom();
+    S.roomId = null; S.me = null; S.hostToken = null; S.isHost = false;
+    S.leaving = false;
+    clearRoomUrl();
+    render();
+  }
+
+  function leaveCurrentRoom() {
+    if (!S.roomId || !S.me || S.leaving) return Promise.resolve();
+    var rid = S.roomId, pid = S.me.pid, wasHost = S.isHost;
+    var hostHash = wasHost && S.room ? S.room.hostHash : null;
+    var currentRoom = S.room;
+    S.leaving = true;
+    S.unloadSent = true;              // pagehide との二重送信を防ぐ
+    stopHeartbeat();
+
+    var fallback = function () {
+      var chain = Promise.resolve();       // Artifact / 開発用ストアのフォールバック
+      if (wasHost && currentRoom) {
+        var oldGid = currentRoom.gameId;
+        chain = S.store.updateRoom(rid, abandonedRoomPatch(currentRoom))
+          .then(function () { return discardGameData(oldGid); });
+      }
+      return chain.then(function () { return S.store.removeParticipant(rid, pid); });
+    };
+    return S.store.leaveRoom(rid, pid, hostHash).then(function (result) {
+      return result !== null ? result : fallback(); // HTTP版はホスト解放まで原子的に処理する
+    })['catch'](function (e) {
+      console.warn('[leave]', e);
+      return fallback()['catch'](function () {});
+    }).then(function () {
+      finishLeavingRoom(rid);
+    });
+  }
+
+  /** ブラウザ終了時も、対応するHTTPバックエンドなら即時退出を試みる。 */
+  function sendLeaveBeacon() {
+    if (S.unloadSent || S.leaving || !S.roomId || !S.me || !S.store || !S.store.raw
+      || typeof S.store.raw.leaveRoom !== 'function') return;
+    S.unloadSent = true;
+    var body = JSON.stringify({
+      roomId: S.roomId,
+      pid: S.me.pid,
+      hostHash: S.isHost && S.room ? S.room.hostHash : null
+    });
+    try {
+      var blob = new Blob([body], { type: 'application/json' });
+      if (navigator.sendBeacon && navigator.sendBeacon('/api/leave', blob)) return;
+    } catch (e) {}
+    try {
+      fetch('/api/leave', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body, keepalive: true
+      });
+    } catch (e) {}
   }
 
   function teardownRoom() {
@@ -2707,7 +2795,10 @@ button { font: inherit; color: inherit; }
     S.knownRev = room.phaseRev || 0;
     var prev = S.room;
     S.room = room;
-    S.isHost = !!(S.hostToken && room.hostHash && hashToken(S.hostToken) === room.hostHash);
+    S.isHost = !!(
+      S.hostToken && room.hostHash && hashToken(S.hostToken) === room.hostHash
+      && (!room.hostPid || !S.me || room.hostPid === S.me.pid)
+    );
     sampleOffset(room.updatedAt);
 
     if (room.gameId && (!prev || prev.gameId !== room.gameId)) {
@@ -2738,6 +2829,7 @@ button { font: inherit; color: inherit; }
     }
     syncQuestion();
     render();
+    recoverHostIfNeeded();
   }
 
   /* ---- 問題タイマー ---- */
@@ -3008,12 +3100,7 @@ button { font: inherit; color: inherit; }
   }
 
   function updateBootButtons() {
-    var single = isSingleRoom();
-    UI.bootCols.style.display = single ? 'none' : '';
-    UI.bootSingle.style.display = single ? '' : 'none';
     var busy = !!S.busy;
-    UI.bootLanJoin.disabled = !S.ready || busy;
-    UI.bootLanJoin.textContent = S.ready ? '参加する' : '接続中…';
     UI.bootCreate.disabled = !S.ready || busy;
     UI.bootCreate.textContent = S.ready ? 'ルームを作る' : '接続中…';
     UI.bootJoin.disabled = !S.ready || busy;
@@ -3022,7 +3109,7 @@ button { font: inherit; color: inherit; }
 
   function renderTopbar() {
     updateBootButtons();
-    if (S.roomId && !isSingleRoom()) {
+    if (S.roomId) {
       UI.topRoom.style.display = '';
       UI.topRoom.textContent = '';
       UI.topRoom.appendChild(document.createTextNode('ROOM '));
@@ -3053,15 +3140,15 @@ button { font: inherit; color: inherit; }
     av.style.background = avatarColor(p.pid);
     d.appendChild(av);
     d.appendChild(el('div', 'nm', p.nickname));
-    if (p.host) d.appendChild(el('div', 'tag', 'HOST'));
+    if (S.room && ((S.room.hostPid && p.pid === S.room.hostPid) || (!S.room.hostPid && p.host))) {
+      d.appendChild(el('div', 'tag', 'HOST'));
+    }
     return d;
   }
 
   function renderLobby() {
     UI.lbCode.textContent = S.roomId;
-    UI.lbRoomCard.style.display = isSingleRoom() ? 'none' : '';
-    UI.lbLanCard.style.display = isSingleRoom() ? '' : 'none';
-    if (isSingleRoom()) UI.lbLanUrl.textContent = window.location.origin + '/';
+    UI.lbRoomCard.style.display = '';
     var canShareFullUrl = !FRAMED || (S.store && S.store.mode === 'shared');
     if (!canShareFullUrl) {
       UI.lbUrl.style.display = 'none';
@@ -3088,7 +3175,7 @@ button { font: inherit; color: inherit; }
       b.disabled = !S.isHost;
     });
     UI.lbDiffNote.textContent = S.isHost ? 'ホストが選びます。全10問。' : 'ホストが選択します。全10問。';
-    UI.lbLeave.textContent = isSingleRoom() ? '退出する' : 'ルームを抜ける';
+    UI.lbLeave.textContent = 'ルームを抜ける';
     UI.lbStart.style.display = S.isHost ? '' : 'none';
     UI.lbWait.style.display = S.isHost ? 'none' : '';
     UI.lbStart.disabled = S.participants.length < 1;
@@ -3497,30 +3584,6 @@ button { font: inherit; color: inherit; }
       }).then(function () { S.busy = false; updateBootButtons(); });
     });
 
-    UI.bootLanJoin.addEventListener('click', function () {
-      var v = validNick(UI.bootLanNick.value);
-      UI.bootLanErr.textContent = '';
-      if (!v.ok) { UI.bootLanErr.textContent = v.msg; return; }
-      if (!S.ready) { UI.bootLanErr.textContent = '接続中です。少し待ってからもう一度お試しください'; return; }
-      S.busy = true; updateBootButtons();
-      UI.bootLanForce.style.display = 'none';
-      joinSingleRoom(v.value)['catch'](function (e) {
-        UI.bootLanErr.textContent = e.message || '参加できませんでした';
-        if (e && e.canForce) UI.bootLanForce.style.display = '';
-      }).then(function () { S.busy = false; updateBootButtons(); });
-    });
-    UI.bootLanNick.addEventListener('keydown', function (e) { if (e.key === 'Enter') UI.bootLanJoin.click(); });
-    UI.bootLanForce.addEventListener('click', function () {
-      var v = validNick(UI.bootLanNick.value);
-      if (!v.ok) { UI.bootLanErr.textContent = v.msg; return; }
-      UI.bootLanErr.textContent = '';
-      UI.bootLanForce.style.display = 'none';
-      S.busy = true; updateBootButtons();
-      joinSingleRoom(v.value, { force: true })['catch'](function (e) {
-        UI.bootLanErr.textContent = e.message || '参加できませんでした';
-      }).then(function () { S.busy = false; updateBootButtons(); });
-    });
-
     UI.bootJoin.addEventListener('click', function () {
       var v = validNick(UI.bootNick.value);
       UI.bootJoinErr.textContent = '';
@@ -3549,18 +3612,7 @@ button { font: inherit; color: inherit; }
     });
     UI.lbStart.addEventListener('click', hostStartGame);
     UI.lbLeave.addEventListener('click', function () {
-      if (!S.roomId || !S.me) return;
-      var rid = S.roomId, pid = S.me.pid;
-      S.store.removeParticipant(rid, pid)['catch'](function () {});
-      clearIdent('wq.me.' + rid);
-      clearIdent('wq.lastRoom');
-      teardownRoom(); S.roomId = null; S.me = null; S.isHost = false;
-      try {
-        var u = new URL(window.location.href);
-        u.searchParams['delete']('room');
-        window.history.replaceState({}, '', u.toString());
-      } catch (e) {}
-      render();
+      leaveCurrentRoom();
     });
 
     // 中断は誤爆すると全員のゲームが終わるので、2回押しで確定させる
@@ -3617,6 +3669,8 @@ button { font: inherit; color: inherit; }
     window.addEventListener('resize', function () {
       if (S.screen === 'rank') fitStack();
     });
+    window.addEventListener('pagehide', sendLeaveBeacon);
+    window.addEventListener('beforeunload', sendLeaveBeacon);
     document.addEventListener('click', function (e) {
       if (S.screen !== 'play') return;
       if (UI.detail.contains(e.target)) return;
@@ -3734,18 +3788,20 @@ button { font: inherit; color: inherit; }
     connectStore().then(function (ad) {
       S.store = GameStore(ad);
       S.ready = true;
-      if (ad.mode === 'lan') {
+      if (ad.mode === 'shared') {
         S.online = true;
         ad.onStatus = function (ok) { S.online = ok; renderTopbar(); };
       }
       watchLeaderboards();
       renderTopbar();
-      // 復帰: 直前まで居たルームがあれば自動で戻る
-      var last = readIdent('wq.lastRoom');
-      var rejoin = ad.mode === 'lan' ? LAN_ROOM_ID
-        : ((urlRoom || last) ? String(urlRoom || last).toUpperCase().slice(0, 4) : null);
+      // 明示的な参加URLがあるときだけ復帰する。履歴だけで自動復帰すると、
+      // 共有URLを消して再読み込みした人まで古いゲームへ戻されてしまう。
+      var rejoin = urlRoom ? String(urlRoom).toUpperCase().slice(0, 4) : null;
       if (rejoin && loadMe(rejoin)) {
-        S.store.getRoom(rejoin).then(function (r) {
+        Promise.all([S.store.getRoom(rejoin), S.store.getParticipants(rejoin)]).then(function (pair) {
+          if (!pair[0]) return null;
+          return prepareRoomForJoin(rejoin, pair[0], pair[1] || []);
+        }).then(function (r) {
           if (r) enterRoom(rejoin);
         })['catch'](function () {});
       }
