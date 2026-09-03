@@ -84,6 +84,9 @@ if (fs.existsSync(path.join(root, 'og.png'))) {
 if (fs.existsSync(path.join(root, 'server/wrangler.json'))) {
   fs.copyFileSync(path.join(root, 'server/wrangler.json'), path.join(root, 'dist/server/wrangler.json'));
 }
+if (fs.existsSync(path.join(root, 'server/worker.js'))) {
+  fs.copyFileSync(path.join(root, 'server/worker.js'), path.join(root, 'dist/server/index.js'));
+}
 console.log('wrote', site, (fs.statSync(site).size / 1024).toFixed(0) + ' KB');
 console.log('wrote', workerSite, (fs.statSync(workerSite).size / 1024).toFixed(0) + ' KB');
 console.log('wrote', workerClientSite, (fs.statSync(workerClientSite).size / 1024).toFixed(0) + ' KB');
