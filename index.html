@@ -63,6 +63,9 @@ html, body {
 
 body {
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;              /* ダブルタップ拡大を抑える */
+  -webkit-tap-highlight-color: transparent;
   background-image:
     radial-gradient(1200px 700px at 22% -10%, #16234a 0%, rgba(22, 35, 74, 0) 60%),
     radial-gradient(900px 600px at 88% 110%, #1a1740 0%, rgba(26, 23, 64, 0) 55%);
@@ -414,9 +417,12 @@ button { font: inherit; color: inherit; }
 .btn.small { font-size: 12px; padding: 8px 12px; }
 
 /* ズーム操作 */
+/* 操作パネルは地図の下端中央（南極の上）に置く。
+   右下だと南アメリカ、左下だとアフリカ南部のタップを奪ってしまうため。 */
 .zoomctl {
-  position: absolute; right: 14px; bottom: 12px; z-index: 6;
-  display: flex; flex-direction: column; gap: 5px;
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: 10px; z-index: 6;
+  display: flex; flex-direction: row; gap: 5px;
 }
 .zbtn {
   width: 34px; height: 34px; padding: 0;
@@ -429,10 +435,14 @@ button { font: inherit; color: inherit; }
 }
 .zbtn:hover { border-color: var(--beam); color: var(--beam); }
 .zbtn.wide { font-size: 11px; letter-spacing: .06em; font-family: var(--font-hud); }
+.zbtn.sidetoggle { display: none; }
+@media (max-height: 560px) { .zbtn.sidetoggle { display: grid; } }
 .zoomhint {
-  position: absolute; right: 56px; bottom: 16px; z-index: 6;
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: 52px; z-index: 6;
   font-size: 11px; color: var(--dimmer); pointer-events: none;
   background: rgba(10, 16, 34, .7); padding: 3px 8px; border-radius: 7px;
+  white-space: nowrap;
 }
 
 /* 残り時間のドレインバー（地図上端） */
@@ -471,7 +481,11 @@ button { font: inherit; color: inherit; }
 .side-wrap { overflow: hidden; border-left: 1px solid var(--line); background: rgba(8, 12, 26, .72); }
 
 /* --- 地図 --- */
-.map-svg { width: 100%; height: 100%; display: block; }
+.map-svg {
+  width: 100%; height: 100%; display: block;
+  touch-action: none;                      /* ピンチ/パンは自前で処理する */
+  user-select: none; -webkit-user-select: none;
+}
 .map-svg .sea { fill: var(--sea); }
 .map-svg .grat { fill: none; stroke: rgba(120, 160, 220, .09); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .map-svg .frame { fill: none; stroke: rgba(120, 170, 230, .3); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
@@ -794,6 +808,127 @@ button { font: inherit; color: inherit; }
 }
 .boot-single { width: min(420px, 100%); margin: 0 auto; }
 
+/* ---------- 縦持ちの案内 ---------- */
+#rotate { display: none; }
+@media (orientation: portrait) and (max-width: 860px) and (pointer: coarse) {
+  #rotate {
+    position: fixed; inset: 0; z-index: 100;
+    display: grid; place-items: center;
+    background: var(--ink); text-align: center; padding: 30px;
+  }
+  .rotate-icon { font-size: 64px; color: var(--beam); line-height: 1; }
+  .rotate-msg { margin-top: 18px; font-size: 21px; font-weight: 700; }
+  .rotate-sub { margin-top: 10px; font-size: 14px; color: var(--dim); line-height: 1.7; }
+}
+
+/* ---------- 低い画面（スマホ横持ちなど）: HUD を地図へ重ねて面積を稼ぐ ---------- */
+@media (max-height: 560px) {
+  #app { grid-template-rows: 26px 1fr; min-height: 0; }
+  #topbar { padding: 0 8px; gap: 8px; }
+  .brand { font-size: 11px; letter-spacing: .1em; }
+  .brand small, .brand i { display: none; }
+  .chip { font-size: 10px; padding: 2px 7px; }
+
+  .play { grid-template-rows: 1fr; }
+  .qbar {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 7;
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+    padding: 3px 10px 16px;
+    border-bottom: none;
+    background: linear-gradient(180deg, rgba(7, 11, 24, .93) 40%, rgba(7, 11, 24, 0));
+    pointer-events: none;                  /* 地図のタップを妨げない */
+  }
+  .qbar button, .qbar .timer { pointer-events: auto; }
+  .qname { font-size: clamp(19px, 4.4vw, 30px); }
+  .qname.result-mode { font-size: clamp(15px, 3.2vw, 22px); }
+  .qname .pre { font-size: 9px; letter-spacing: .22em; }
+  .timer { width: 58px; height: 58px; }
+  .timer .val { font-size: 22px; }
+  .timer.hot .val { font-size: 19px; }
+  .timer .cap { display: none; }
+  .qcount { font-size: 10px; }
+  .qcount b { font-size: 17px; }
+  .qdots i { width: 8px; height: 3px; }
+  .mystat { font-size: 10px; }
+  .mystat b { font-size: 11px; max-width: 90px; }
+  .abort { font-size: 10px; padding: 2px 7px; margin-top: 4px; }
+
+  /* 結果一覧は地図の上に重ね、開閉できるようにする */
+  .arena.with-side { grid-template-columns: 1fr 0; }
+  .side-wrap {
+    position: absolute; right: 0; top: 0; bottom: 0; z-index: 8;
+    width: min(320px, 46%);
+    background: rgba(8, 12, 26, .95);
+    transform: translateX(101%);
+    transition: transform .22s cubic-bezier(.2, .8, .2, 1);
+  }
+  .arena.with-side .side-wrap { transform: translateX(0); }
+  .arena.with-side.side-collapsed .side-wrap { transform: translateX(101%); }
+  .side { min-width: 0; padding: 10px; gap: 7px; }
+  .side h3 { font-size: 12px; }
+  .side .hint { font-size: 11px; }
+  .res-row { font-size: 11px; padding: 5px 7px; }
+  .res-row .who b { font-size: 11px; }
+  .res-row .who small { font-size: 10px; }
+  .res-row .tm { font-size: 11px; }
+  /* 凡例は縦並びにして、下中央の操作パネルと重ならないようにする */
+  .legend {
+    left: 6px; bottom: 6px; padding: 5px 8px;
+    font-size: 9px; gap: 2px; flex-direction: column; flex-wrap: nowrap;
+  }
+  .legend .sw { width: 10px; height: 10px; }
+  .zoomctl { bottom: 6px; gap: 4px; }
+  /* 結果一覧を開いている間は、地図の見えている幅の中央へ寄せる */
+  .arena.with-side:not(.side-collapsed) .zoomctl { left: calc(50% - min(160px, 23%)); }
+  .zoomhint { display: none; }
+  .detail { width: 220px; }
+  .tickghost { font-size: clamp(90px, 24vh, 180px); }
+
+  /* ロビーなどの余白を詰める */
+  .lobby { padding: 10px; gap: 10px; grid-template-columns: minmax(220px, 300px) 1fr; }
+  .roomcode .code { font-size: 34px; }
+  .lanurl { font-size: 15px; }
+  /* 横持ちでは左に見出し、右に参加カードを置いて縦を使い切らない */
+  .boot { padding: 10px 16px; }
+  .boot-inner {
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    gap: 8px 22px;
+    width: min(780px, 100%);
+  }
+  .boot-hero { text-align: left; grid-row: 1; }
+  .boot-hero h1 { font-size: clamp(26px, 4.6vw, 42px); }
+  .boot-hero .sub { display: none; }
+  .boot-hero .jp { font-size: 14px; margin-top: 6px; }
+  .boot-inner > .hint { grid-column: 1 / -1; }
+  .boot-single { margin: 0; width: 100%; grid-row: 1; grid-column: 2; }
+  .boot-col { padding: 13px 15px; gap: 8px; }
+  .boot-col h2 { font-size: 15px; }
+  .boot-col .hint { font-size: 11px; line-height: 1.5; }
+  .boot-col .field { padding: 10px 12px; font-size: 15px; }
+  .boot-col .btn.big { font-size: 15px; padding: 11px 20px; }
+  .boot-col .err { min-height: 0; font-size: 11px; }
+  .rank-head { padding: 6px 14px 0; }
+  .plate { padding: 6px 12px; gap: 10px; }
+  .plate .p-name { font-size: 15px; }
+  .plate .p-score b { font-size: 24px; }
+  .board-head { padding: 8px 14px 6px; }
+  .board-scroll { padding: 0 14px 8px; }
+  .board-row { padding: 7px 12px; grid-template-columns: 46px 1fr 132px 74px 62px; }
+  .bd-time b { font-size: 26px; }
+}
+
+/* ---------- 指で操作する端末は当たり判定を広げる ---------- */
+@media (pointer: coarse) {
+  .zbtn { width: 42px; height: 42px; font-size: 19px; }
+  .zbtn.wide { font-size: 12px; }
+  .btn { padding: 13px 22px; }
+  .res-row { padding: 9px 10px; }
+  .diff-opt { padding: 15px; }
+  .map-svg .land, .map-svg.pickable .land { cursor: default; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .plate { animation-duration: .01ms; }
   .tickghost span { animation: none; opacity: .8; }
@@ -1028,11 +1163,13 @@ button { font: inherit; color: inherit; }
         badgeNodes[k].text.setAttribute('font-size', (11 / z).toFixed(2));
       }
     }
-    function applyView() {
+    var decorZ = 0;
+    function applyView(skipDecor) {
       var wh = clampView();
       svg.setAttribute('viewBox', view.x.toFixed(2) + ' ' + view.y.toFixed(2) + ' ' + wh[0].toFixed(2) + ' ' + wh[1].toFixed(2));
       svg.classList.toggle('zoomed', view.z > 1.001);
-      scaleDecor();
+      // マーカーの再描画は倍率が変わったときだけ（パンやピンチ途中の負荷を抑える）
+      if (!skipDecor && Math.abs(view.z - decorZ) > 1e-4) { decorZ = view.z; scaleDecor(); }
       if (api.onZoom) api.onZoom(view.z);
     }
     function viewPoint(clientX, clientY) {
@@ -1052,6 +1189,15 @@ button { font: inherit; color: inherit; }
       view.z = nz;
       applyView();
     }
+    /** view 座標 a が client 座標 (mx,my) の下に来るように位置を合わせる */
+    function anchorViewPoint(a, mx, my) {
+      applyView(true);
+      var p = viewPoint(mx, my);
+      if (!p) return;
+      view.x += a.x - p.x;
+      view.y += a.y - p.y;
+      applyView();
+    }
     svg.addEventListener('wheel', function (evt) {
       if (mode === 'idle') return;
       evt.preventDefault();
@@ -1059,7 +1205,10 @@ button { font: inherit; color: inherit; }
     }, { passive: false });
 
     // 左ドラッグでパン。4px 未満の動きは通常のクリックとして扱う。
-    var drag = null, suppressClick = false;
+    var drag = null, suppressClickUntil = 0;
+    // ドラッグやピンチの直後は回答クリックを無効にする。
+    // タッチではブラウザが click を合成しないことがあるため、時間で自動解除する。
+    function blockClick() { suppressClickUntil = Date.now() + 400; }
     svg.addEventListener('mousedown', function (evt) {
       if (evt.button !== 0 || mode === 'idle') return;
       drag = { x: evt.clientX, y: evt.clientY, vx: view.x, vy: view.y, moved: 0 };
@@ -1079,10 +1228,70 @@ button { font: inherit; color: inherit; }
     });
     window.addEventListener('mouseup', function () {
       if (!drag) return;
-      suppressClick = drag.moved >= 4;
+      if (drag.moved >= 4) blockClick();
       drag = null;
       svg.classList.remove('panning');
     });
+
+    /* --- タッチ操作 ---
+       1本指: 短く触れれば回答（合成 click に任せる）、動かせばパン
+       2本指: 2点の中間を固定してピンチズーム
+       いずれもブラウザ側のスクロール/ズームは touch-action:none で止める。 */
+    var touch = null;
+    function touchDist(t) {
+      return Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
+    }
+    function touchMid(t) {
+      return [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
+    }
+    svg.addEventListener('touchstart', function (evt) {
+      if (mode === 'idle') return;
+      var ts = evt.touches;
+      suppressClickUntil = 0;
+      if (ts.length === 1) {
+        touch = { kind: 'pan', x: ts[0].clientX, y: ts[0].clientY, vx: view.x, vy: view.y, moved: 0 };
+      } else if (ts.length === 2) {
+        var mid = touchMid(ts);
+        touch = {
+          kind: 'pinch', d0: touchDist(ts), z0: view.z,
+          anchor: viewPoint(mid[0], mid[1]), moved: 999
+        };
+      }
+    }, { passive: true });
+    svg.addEventListener('touchmove', function (evt) {
+      if (!touch || mode === 'idle') return;
+      var ts = evt.touches;
+      if (touch.kind === 'pinch' && ts.length >= 2) {
+        evt.preventDefault();
+        var d = touchDist(ts);
+        if (!touch.d0 || !touch.anchor) return;
+        view.z = Math.min(Math.max(touch.z0 * (d / touch.d0), Z_MIN), Z_MAX);
+        var mid = touchMid(ts);
+        anchorViewPoint(touch.anchor, mid[0], mid[1]);
+        return;
+      }
+      if (touch.kind === 'pan' && ts.length === 1) {
+        var dx = ts[0].clientX - touch.x, dy = ts[0].clientY - touch.y;
+        touch.moved = Math.max(touch.moved, Math.abs(dx) + Math.abs(dy));
+        if (touch.moved < 10) return;       // 指はぶれるのでしきい値はマウスより大きく
+        evt.preventDefault();
+        var r = svg.getBoundingClientRect();
+        if (!r.width) return;
+        var per = (MAP.w / view.z) / r.width;
+        view.x = touch.vx - dx * per;
+        view.y = touch.vy - dy * per;
+        applyView(true);
+      }
+    }, { passive: false });
+    function endTouch() {
+      if (!touch) return;
+      if (touch.moved >= 10) blockClick();           // 動かしたぶんは回答にしない
+      touch = null;
+      if (hoverId) { var prev = hoverId; hoverId = null; paint(prev); }
+      applyView();
+    }
+    svg.addEventListener('touchend', endTouch, { passive: true });
+    svg.addEventListener('touchcancel', endTouch, { passive: true });
 
     function classOf(id) {
       var c = styled[id] || '';
@@ -1161,7 +1370,7 @@ button { font: inherit; color: inherit; }
       if (api.onHover) api.onHover(null, null);
     });
     svg.addEventListener('click', function (evt) {
-      if (suppressClick) { suppressClick = false; return; }   // パン操作の終わりは回答にしない
+      if (Date.now() < suppressClickUntil) { suppressClickUntil = 0; return; }   // パン/ピンチ直後は回答にしない
       var id = resolve(evt);
       if (!id) return;
       if (mode === 'pick' && onPick) onPick(id);
@@ -1717,6 +1926,14 @@ button { font: inherit; color: inherit; }
     top.appendChild(UI.topRoom); top.appendChild(UI.topMe); top.appendChild(UI.topMode);
     app.appendChild(top);
 
+    UI.rotate = el('div'); UI.rotate.id = 'rotate';
+    var rot = el('div', 'rotate-inner');
+    rot.appendChild(el('div', 'rotate-icon', '⟲'));
+    rot.appendChild(el('div', 'rotate-msg', '横向きにしてください'));
+    rot.appendChild(el('div', 'rotate-sub', '世界地図を大きく表示するために、端末を横に回してください'));
+    UI.rotate.appendChild(rot);
+    app.appendChild(UI.rotate);
+
     var stage = el('div'); stage.id = 'stage';
     stage.appendChild(buildBoot());
     stage.appendChild(buildLobby());
@@ -1738,7 +1955,7 @@ button { font: inherit; color: inherit; }
     var h1 = el('h1', null, 'WORLD TAP');
     hero.appendChild(h1);
     hero.appendChild(el('p', 'jp', '世界地図クリック対戦クイズ'));
-    hero.appendChild(el('p', 'sub', '10秒で世界地図をクリック。全10問。最大20人。あいつがどこを押したかは、あとで全部バレる。'));
+    hero.appendChild(el('p', 'sub', '10秒で世界地図をクリック。全10問。最大20人。'));
     inner.appendChild(hero);
 
     var cols = el('div', 'boot-cols');
@@ -1990,10 +2207,13 @@ button { font: inherit; color: inherit; }
     UI.zoomOut = el('button', 'zbtn', '−');
     UI.zoomOut.title = '縮小';
     UI.zoomReset = el('button', 'zbtn wide', '全体');
-    UI.zoomReset.title = 'world全体に戻す';
+    UI.zoomReset.title = '世界全体に戻す';
+    UI.sideToggle = el('button', 'zbtn wide sidetoggle', '一覧');
+    UI.sideToggle.title = '結果一覧の表示を切り替える';
     UI.zoomBox.appendChild(UI.zoomIn);
     UI.zoomBox.appendChild(UI.zoomOut);
     UI.zoomBox.appendChild(UI.zoomReset);
+    UI.zoomBox.appendChild(UI.sideToggle);
     UI.zoomHint = el('div', 'zoomhint', 'ホイールで拡大・ドラッグで移動');
 
     UI.drain = el('div', 'drain');
@@ -2924,7 +3144,9 @@ button { font: inherit; color: inherit; }
       UI.qName.appendChild(document.createTextNode(target ? Master.name(target) : '…'));
       UI.timer.style.visibility = 'visible';
       UI.drain.style.display = '';
+      UI.sideToggle.style.display = 'none';
       UI.arena.classList.remove('with-side');
+      UI.arena.classList.remove('side-collapsed');
       UI.legend.style.display = 'none';
       UI.detail.classList.remove('on');
       worldMap.setMode('pick');
@@ -2938,6 +3160,7 @@ button { font: inherit; color: inherit; }
     // ---- 結果フェーズ ----
     UI.timer.style.visibility = 'hidden';
     UI.drain.style.display = 'none';
+    UI.sideToggle.style.display = '';
     setGhost(null);
     UI.arena.classList.add('with-side');
     UI.legend.style.display = '';
@@ -3322,6 +3545,10 @@ button { font: inherit; color: inherit; }
       clearTimeout(S.abortTO);
       S.abortArmed = false;
       resetRoomToLobby(S.roomId, S.room);
+    });
+
+    UI.sideToggle.addEventListener('click', function () {
+      UI.arena.classList.toggle('side-collapsed');
     });
 
     UI.zoomIn.addEventListener('click', function () { worldMap.zoomBy(1.5); });

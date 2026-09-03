@@ -52,6 +52,9 @@ html, body {
 
 body {
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;              /* ダブルタップ拡大を抑える */
+  -webkit-tap-highlight-color: transparent;
   background-image:
     radial-gradient(1200px 700px at 22% -10%, #16234a 0%, rgba(22, 35, 74, 0) 60%),
     radial-gradient(900px 600px at 88% 110%, #1a1740 0%, rgba(26, 23, 64, 0) 55%);
@@ -403,9 +406,12 @@ button { font: inherit; color: inherit; }
 .btn.small { font-size: 12px; padding: 8px 12px; }
 
 /* ズーム操作 */
+/* 操作パネルは地図の下端中央（南極の上）に置く。
+   右下だと南アメリカ、左下だとアフリカ南部のタップを奪ってしまうため。 */
 .zoomctl {
-  position: absolute; right: 14px; bottom: 12px; z-index: 6;
-  display: flex; flex-direction: column; gap: 5px;
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: 10px; z-index: 6;
+  display: flex; flex-direction: row; gap: 5px;
 }
 .zbtn {
   width: 34px; height: 34px; padding: 0;
@@ -418,10 +424,14 @@ button { font: inherit; color: inherit; }
 }
 .zbtn:hover { border-color: var(--beam); color: var(--beam); }
 .zbtn.wide { font-size: 11px; letter-spacing: .06em; font-family: var(--font-hud); }
+.zbtn.sidetoggle { display: none; }
+@media (max-height: 560px) { .zbtn.sidetoggle { display: grid; } }
 .zoomhint {
-  position: absolute; right: 56px; bottom: 16px; z-index: 6;
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: 52px; z-index: 6;
   font-size: 11px; color: var(--dimmer); pointer-events: none;
   background: rgba(10, 16, 34, .7); padding: 3px 8px; border-radius: 7px;
+  white-space: nowrap;
 }
 
 /* 残り時間のドレインバー（地図上端） */
@@ -460,7 +470,11 @@ button { font: inherit; color: inherit; }
 .side-wrap { overflow: hidden; border-left: 1px solid var(--line); background: rgba(8, 12, 26, .72); }
 
 /* --- 地図 --- */
-.map-svg { width: 100%; height: 100%; display: block; }
+.map-svg {
+  width: 100%; height: 100%; display: block;
+  touch-action: none;                      /* ピンチ/パンは自前で処理する */
+  user-select: none; -webkit-user-select: none;
+}
 .map-svg .sea { fill: var(--sea); }
 .map-svg .grat { fill: none; stroke: rgba(120, 160, 220, .09); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .map-svg .frame { fill: none; stroke: rgba(120, 170, 230, .3); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
@@ -782,6 +796,127 @@ button { font: inherit; color: inherit; }
   text-shadow: 0 0 20px rgba(86, 215, 255, .35);
 }
 .boot-single { width: min(420px, 100%); margin: 0 auto; }
+
+/* ---------- 縦持ちの案内 ---------- */
+#rotate { display: none; }
+@media (orientation: portrait) and (max-width: 860px) and (pointer: coarse) {
+  #rotate {
+    position: fixed; inset: 0; z-index: 100;
+    display: grid; place-items: center;
+    background: var(--ink); text-align: center; padding: 30px;
+  }
+  .rotate-icon { font-size: 64px; color: var(--beam); line-height: 1; }
+  .rotate-msg { margin-top: 18px; font-size: 21px; font-weight: 700; }
+  .rotate-sub { margin-top: 10px; font-size: 14px; color: var(--dim); line-height: 1.7; }
+}
+
+/* ---------- 低い画面（スマホ横持ちなど）: HUD を地図へ重ねて面積を稼ぐ ---------- */
+@media (max-height: 560px) {
+  #app { grid-template-rows: 26px 1fr; min-height: 0; }
+  #topbar { padding: 0 8px; gap: 8px; }
+  .brand { font-size: 11px; letter-spacing: .1em; }
+  .brand small, .brand i { display: none; }
+  .chip { font-size: 10px; padding: 2px 7px; }
+
+  .play { grid-template-rows: 1fr; }
+  .qbar {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 7;
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+    padding: 3px 10px 16px;
+    border-bottom: none;
+    background: linear-gradient(180deg, rgba(7, 11, 24, .93) 40%, rgba(7, 11, 24, 0));
+    pointer-events: none;                  /* 地図のタップを妨げない */
+  }
+  .qbar button, .qbar .timer { pointer-events: auto; }
+  .qname { font-size: clamp(19px, 4.4vw, 30px); }
+  .qname.result-mode { font-size: clamp(15px, 3.2vw, 22px); }
+  .qname .pre { font-size: 9px; letter-spacing: .22em; }
+  .timer { width: 58px; height: 58px; }
+  .timer .val { font-size: 22px; }
+  .timer.hot .val { font-size: 19px; }
+  .timer .cap { display: none; }
+  .qcount { font-size: 10px; }
+  .qcount b { font-size: 17px; }
+  .qdots i { width: 8px; height: 3px; }
+  .mystat { font-size: 10px; }
+  .mystat b { font-size: 11px; max-width: 90px; }
+  .abort { font-size: 10px; padding: 2px 7px; margin-top: 4px; }
+
+  /* 結果一覧は地図の上に重ね、開閉できるようにする */
+  .arena.with-side { grid-template-columns: 1fr 0; }
+  .side-wrap {
+    position: absolute; right: 0; top: 0; bottom: 0; z-index: 8;
+    width: min(320px, 46%);
+    background: rgba(8, 12, 26, .95);
+    transform: translateX(101%);
+    transition: transform .22s cubic-bezier(.2, .8, .2, 1);
+  }
+  .arena.with-side .side-wrap { transform: translateX(0); }
+  .arena.with-side.side-collapsed .side-wrap { transform: translateX(101%); }
+  .side { min-width: 0; padding: 10px; gap: 7px; }
+  .side h3 { font-size: 12px; }
+  .side .hint { font-size: 11px; }
+  .res-row { font-size: 11px; padding: 5px 7px; }
+  .res-row .who b { font-size: 11px; }
+  .res-row .who small { font-size: 10px; }
+  .res-row .tm { font-size: 11px; }
+  /* 凡例は縦並びにして、下中央の操作パネルと重ならないようにする */
+  .legend {
+    left: 6px; bottom: 6px; padding: 5px 8px;
+    font-size: 9px; gap: 2px; flex-direction: column; flex-wrap: nowrap;
+  }
+  .legend .sw { width: 10px; height: 10px; }
+  .zoomctl { bottom: 6px; gap: 4px; }
+  /* 結果一覧を開いている間は、地図の見えている幅の中央へ寄せる */
+  .arena.with-side:not(.side-collapsed) .zoomctl { left: calc(50% - min(160px, 23%)); }
+  .zoomhint { display: none; }
+  .detail { width: 220px; }
+  .tickghost { font-size: clamp(90px, 24vh, 180px); }
+
+  /* ロビーなどの余白を詰める */
+  .lobby { padding: 10px; gap: 10px; grid-template-columns: minmax(220px, 300px) 1fr; }
+  .roomcode .code { font-size: 34px; }
+  .lanurl { font-size: 15px; }
+  /* 横持ちでは左に見出し、右に参加カードを置いて縦を使い切らない */
+  .boot { padding: 10px 16px; }
+  .boot-inner {
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    gap: 8px 22px;
+    width: min(780px, 100%);
+  }
+  .boot-hero { text-align: left; grid-row: 1; }
+  .boot-hero h1 { font-size: clamp(26px, 4.6vw, 42px); }
+  .boot-hero .sub { display: none; }
+  .boot-hero .jp { font-size: 14px; margin-top: 6px; }
+  .boot-inner > .hint { grid-column: 1 / -1; }
+  .boot-single { margin: 0; width: 100%; grid-row: 1; grid-column: 2; }
+  .boot-col { padding: 13px 15px; gap: 8px; }
+  .boot-col h2 { font-size: 15px; }
+  .boot-col .hint { font-size: 11px; line-height: 1.5; }
+  .boot-col .field { padding: 10px 12px; font-size: 15px; }
+  .boot-col .btn.big { font-size: 15px; padding: 11px 20px; }
+  .boot-col .err { min-height: 0; font-size: 11px; }
+  .rank-head { padding: 6px 14px 0; }
+  .plate { padding: 6px 12px; gap: 10px; }
+  .plate .p-name { font-size: 15px; }
+  .plate .p-score b { font-size: 24px; }
+  .board-head { padding: 8px 14px 6px; }
+  .board-scroll { padding: 0 14px 8px; }
+  .board-row { padding: 7px 12px; grid-template-columns: 46px 1fr 132px 74px 62px; }
+  .bd-time b { font-size: 26px; }
+}
+
+/* ---------- 指で操作する端末は当たり判定を広げる ---------- */
+@media (pointer: coarse) {
+  .zbtn { width: 42px; height: 42px; font-size: 19px; }
+  .zbtn.wide { font-size: 12px; }
+  .btn { padding: 13px 22px; }
+  .res-row { padding: 9px 10px; }
+  .diff-opt { padding: 15px; }
+  .map-svg .land, .map-svg.pickable .land { cursor: default; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .plate { animation-duration: .01ms; }

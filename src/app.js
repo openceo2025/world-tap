@@ -217,11 +217,13 @@
         badgeNodes[k].text.setAttribute('font-size', (11 / z).toFixed(2));
       }
     }
-    function applyView() {
+    var decorZ = 0;
+    function applyView(skipDecor) {
       var wh = clampView();
       svg.setAttribute('viewBox', view.x.toFixed(2) + ' ' + view.y.toFixed(2) + ' ' + wh[0].toFixed(2) + ' ' + wh[1].toFixed(2));
       svg.classList.toggle('zoomed', view.z > 1.001);
-      scaleDecor();
+      // マーカーの再描画は倍率が変わったときだけ（パンやピンチ途中の負荷を抑える）
+      if (!skipDecor && Math.abs(view.z - decorZ) > 1e-4) { decorZ = view.z; scaleDecor(); }
       if (api.onZoom) api.onZoom(view.z);
     }
     function viewPoint(clientX, clientY) {
@@ -241,6 +243,15 @@
       view.z = nz;
       applyView();
     }
+    /** view 座標 a が client 座標 (mx,my) の下に来るように位置を合わせる */
+    function anchorViewPoint(a, mx, my) {
+      applyView(true);
+      var p = viewPoint(mx, my);
+      if (!p) return;
+      view.x += a.x - p.x;
+      view.y += a.y - p.y;
+      applyView();
+    }
     svg.addEventListener('wheel', function (evt) {
       if (mode === 'idle') return;
       evt.preventDefault();
@@ -248,7 +259,10 @@
     }, { passive: false });
 
     // 左ドラッグでパン。4px 未満の動きは通常のクリックとして扱う。
-    var drag = null, suppressClick = false;
+    var drag = null, suppressClickUntil = 0;
+    // ドラッグやピンチの直後は回答クリックを無効にする。
+    // タッチではブラウザが click を合成しないことがあるため、時間で自動解除する。
+    function blockClick() { suppressClickUntil = Date.now() + 400; }
     svg.addEventListener('mousedown', function (evt) {
       if (evt.button !== 0 || mode === 'idle') return;
       drag = { x: evt.clientX, y: evt.clientY, vx: view.x, vy: view.y, moved: 0 };
@@ -268,10 +282,70 @@
     });
     window.addEventListener('mouseup', function () {
       if (!drag) return;
-      suppressClick = drag.moved >= 4;
+      if (drag.moved >= 4) blockClick();
       drag = null;
       svg.classList.remove('panning');
     });
+
+    /* --- タッチ操作 ---
+       1本指: 短く触れれば回答（合成 click に任せる）、動かせばパン
+       2本指: 2点の中間を固定してピンチズーム
+       いずれもブラウザ側のスクロール/ズームは touch-action:none で止める。 */
+    var touch = null;
+    function touchDist(t) {
+      return Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
+    }
+    function touchMid(t) {
+      return [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
+    }
+    svg.addEventListener('touchstart', function (evt) {
+      if (mode === 'idle') return;
+      var ts = evt.touches;
+      suppressClickUntil = 0;
+      if (ts.length === 1) {
+        touch = { kind: 'pan', x: ts[0].clientX, y: ts[0].clientY, vx: view.x, vy: view.y, moved: 0 };
+      } else if (ts.length === 2) {
+        var mid = touchMid(ts);
+        touch = {
+          kind: 'pinch', d0: touchDist(ts), z0: view.z,
+          anchor: viewPoint(mid[0], mid[1]), moved: 999
+        };
+      }
+    }, { passive: true });
+    svg.addEventListener('touchmove', function (evt) {
+      if (!touch || mode === 'idle') return;
+      var ts = evt.touches;
+      if (touch.kind === 'pinch' && ts.length >= 2) {
+        evt.preventDefault();
+        var d = touchDist(ts);
+        if (!touch.d0 || !touch.anchor) return;
+        view.z = Math.min(Math.max(touch.z0 * (d / touch.d0), Z_MIN), Z_MAX);
+        var mid = touchMid(ts);
+        anchorViewPoint(touch.anchor, mid[0], mid[1]);
+        return;
+      }
+      if (touch.kind === 'pan' && ts.length === 1) {
+        var dx = ts[0].clientX - touch.x, dy = ts[0].clientY - touch.y;
+        touch.moved = Math.max(touch.moved, Math.abs(dx) + Math.abs(dy));
+        if (touch.moved < 10) return;       // 指はぶれるのでしきい値はマウスより大きく
+        evt.preventDefault();
+        var r = svg.getBoundingClientRect();
+        if (!r.width) return;
+        var per = (MAP.w / view.z) / r.width;
+        view.x = touch.vx - dx * per;
+        view.y = touch.vy - dy * per;
+        applyView(true);
+      }
+    }, { passive: false });
+    function endTouch() {
+      if (!touch) return;
+      if (touch.moved >= 10) blockClick();           // 動かしたぶんは回答にしない
+      touch = null;
+      if (hoverId) { var prev = hoverId; hoverId = null; paint(prev); }
+      applyView();
+    }
+    svg.addEventListener('touchend', endTouch, { passive: true });
+    svg.addEventListener('touchcancel', endTouch, { passive: true });
 
     function classOf(id) {
       var c = styled[id] || '';
@@ -350,7 +424,7 @@
       if (api.onHover) api.onHover(null, null);
     });
     svg.addEventListener('click', function (evt) {
-      if (suppressClick) { suppressClick = false; return; }   // パン操作の終わりは回答にしない
+      if (Date.now() < suppressClickUntil) { suppressClickUntil = 0; return; }   // パン/ピンチ直後は回答にしない
       var id = resolve(evt);
       if (!id) return;
       if (mode === 'pick' && onPick) onPick(id);
@@ -906,6 +980,14 @@
     top.appendChild(UI.topRoom); top.appendChild(UI.topMe); top.appendChild(UI.topMode);
     app.appendChild(top);
 
+    UI.rotate = el('div'); UI.rotate.id = 'rotate';
+    var rot = el('div', 'rotate-inner');
+    rot.appendChild(el('div', 'rotate-icon', '⟲'));
+    rot.appendChild(el('div', 'rotate-msg', '横向きにしてください'));
+    rot.appendChild(el('div', 'rotate-sub', '世界地図を大きく表示するために、端末を横に回してください'));
+    UI.rotate.appendChild(rot);
+    app.appendChild(UI.rotate);
+
     var stage = el('div'); stage.id = 'stage';
     stage.appendChild(buildBoot());
     stage.appendChild(buildLobby());
@@ -927,7 +1009,7 @@
     var h1 = el('h1', null, 'WORLD TAP');
     hero.appendChild(h1);
     hero.appendChild(el('p', 'jp', '世界地図クリック対戦クイズ'));
-    hero.appendChild(el('p', 'sub', '10秒で世界地図をクリック。全10問。最大20人。あいつがどこを押したかは、あとで全部バレる。'));
+    hero.appendChild(el('p', 'sub', '10秒で世界地図をクリック。全10問。最大20人。'));
     inner.appendChild(hero);
 
     var cols = el('div', 'boot-cols');
@@ -1179,10 +1261,13 @@
     UI.zoomOut = el('button', 'zbtn', '−');
     UI.zoomOut.title = '縮小';
     UI.zoomReset = el('button', 'zbtn wide', '全体');
-    UI.zoomReset.title = 'world全体に戻す';
+    UI.zoomReset.title = '世界全体に戻す';
+    UI.sideToggle = el('button', 'zbtn wide sidetoggle', '一覧');
+    UI.sideToggle.title = '結果一覧の表示を切り替える';
     UI.zoomBox.appendChild(UI.zoomIn);
     UI.zoomBox.appendChild(UI.zoomOut);
     UI.zoomBox.appendChild(UI.zoomReset);
+    UI.zoomBox.appendChild(UI.sideToggle);
     UI.zoomHint = el('div', 'zoomhint', 'ホイールで拡大・ドラッグで移動');
 
     UI.drain = el('div', 'drain');
@@ -2113,7 +2198,9 @@
       UI.qName.appendChild(document.createTextNode(target ? Master.name(target) : '…'));
       UI.timer.style.visibility = 'visible';
       UI.drain.style.display = '';
+      UI.sideToggle.style.display = 'none';
       UI.arena.classList.remove('with-side');
+      UI.arena.classList.remove('side-collapsed');
       UI.legend.style.display = 'none';
       UI.detail.classList.remove('on');
       worldMap.setMode('pick');
@@ -2127,6 +2214,7 @@
     // ---- 結果フェーズ ----
     UI.timer.style.visibility = 'hidden';
     UI.drain.style.display = 'none';
+    UI.sideToggle.style.display = '';
     setGhost(null);
     UI.arena.classList.add('with-side');
     UI.legend.style.display = '';
@@ -2511,6 +2599,10 @@
       clearTimeout(S.abortTO);
       S.abortArmed = false;
       resetRoomToLobby(S.roomId, S.room);
+    });
+
+    UI.sideToggle.addEventListener('click', function () {
+      UI.arena.classList.toggle('side-collapsed');
     });
 
     UI.zoomIn.addEventListener('click', function () { worldMap.zoomBy(1.5); });
