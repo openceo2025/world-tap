@@ -659,10 +659,13 @@
   /* ---- HTTP バックエンド（Python LAN / Sites Worker）用アダプタ ----
      REST で読み書きし、変更は Server-Sent Events で受け取る。
      どちらも同じ共有ドキュメントストア契約なので、ゲームコードは共通。 */
-  function HttpAdapter(base, mode) {
+  function HttpAdapter(base, mode, replayFrom) {
     var docListeners = [];
     var colListeners = [];
     var connected = false;
+    // Sites の Worker はイベントIDを再送できる。初回だけ現在位置から始め、
+    // 25秒ごとのSSE再接続で全ドキュメントを読み直す負荷を避ける。
+    var replayEnabled = typeof replayFrom === 'number' && isFinite(replayFrom) && replayFrom >= 0;
 
     function post(url, body) {
       return fetch(base + url, {
@@ -714,12 +717,18 @@
 
     function connect() {
       var es;
-      try { es = new EventSource(base + '/api/events'); } catch (e) { return; }
+      var eventUrl = base + '/api/events';
+      if (replayFrom !== null && typeof replayFrom === 'number' && isFinite(replayFrom)) {
+        eventUrl += '?since=' + encodeURIComponent(Math.floor(replayFrom));
+        replayFrom = null;
+      }
+      try { es = new EventSource(eventUrl); } catch (e) { return; }
       es.addEventListener('hello', function () {
         var was = connected;
         connected = true;
         if (api.onStatus) api.onStatus(true);
         if (!was) return;                     // 初回は各購読が自分で読み込む
+        if (replayEnabled) return;            // WorkerはLast-Event-IDから欠落分を再送する
         colListeners.forEach(refreshCol);     // 再接続時は取り直して欠落を埋める
         docListeners.forEach(refreshDoc);
       });
@@ -730,6 +739,8 @@
         if (connected) { connected = false; if (api.onStatus) api.onStatus(false); }
         // EventSource が自動的に再接続する
       };
+      // 初回接続のURLにだけ since を付ける。EventSource の再接続では
+      // 同じURLが使われるが、Worker側が Last-Event-ID を優先する。
     }
     connect();
 
@@ -789,7 +800,8 @@
         .then(function (j) {
           clearTimeout(to);
           // Python LAN と Sites Worker は同じ共有ドキュメントストア契約で動く。
-          finish(j && j.ok ? HttpAdapter('', (j.mode === 'shared' || j.mode === 'hosted') ? 'shared' : 'lan') : null);
+          finish(j && j.ok ? HttpAdapter('', (j.mode === 'shared' || j.mode === 'hosted') ? 'shared' : 'lan',
+            j.mode === 'hosted' && typeof j.rev === 'number' ? j.rev : null) : null);
         })
         ['catch'](function () { clearTimeout(to); finish(null); });
     });
@@ -1409,6 +1421,7 @@
     unsub: { room: null, parts: null, game: null, answers: null, lb: [] },
     localPhase: null,      // 'BLOCKED' 等の端末固有状態
     writeChain: Promise.resolve(),
+    answerWrites: { busy: false, pending: {} },
     detailEid: null
   };
 
@@ -1454,6 +1467,32 @@
   function serial(fn) {
     S.writeChain = S.writeChain.then(fn, fn)['catch'](function (e) { console.warn('[store]', e); });
     return S.writeChain;
+  }
+
+  /* 回答の通信を参加者・ゲームごとに1本へ絞る。
+     画面上の最後のタップを即時表示し、保存待ちで次の操作を止めない。
+     途中保存が通信中に重なった場合は最新スナップショットだけを後送する。 */
+  function flushAnswerWrites() {
+    var sync = S.answerWrites;
+    if (sync.busy) return;
+    var keys = Object.keys(sync.pending);
+    if (!keys.length) return;
+    var key = keys[0];
+    var item = sync.pending[key];
+    delete sync.pending[key];
+    sync.busy = true;
+    Promise.resolve().then(function () {
+      return S.store.saveAnswer(item.gid, item.pid, item.payload);
+    }).then(function () {}, function (e) {
+      console.warn('[answer sync]', e);
+    }).then(function () {
+      sync.busy = false;
+      flushAnswerWrites();
+    });
+  }
+
+  function clearPendingAnswerWrites() {
+    S.answerWrites.pending = {};
   }
 
   /* ---- 参加・作成 ---- */
@@ -1702,6 +1741,7 @@
     S.offsetSamples = [];
     S.clockOffset = 0;
     S.myAnswers = {};
+    clearPendingAnswerWrites();
     S.leaving = false;
     S.unloadSent = false;
     try {
@@ -1820,6 +1860,7 @@
 
   function teardownRoom() {
     stopHeartbeat();
+    clearPendingAnswerWrites();
     ['room', 'parts', 'game', 'answers'].forEach(function (k) {
       if (S.unsub[k]) { try { S.unsub[k](); } catch (e) {} S.unsub[k] = null; }
     });
@@ -2012,10 +2053,14 @@
       gameId: S.room.gameId,
       a: JSON.parse(JSON.stringify(S.myAnswers)),
       updatedAt: nowMs(),
+      finalized: !!final,
       finalizedIndex: final ? idx : (S.q.finalizedIndex || -1)
     };
     var gid = S.room.gameId, pid = S.me.pid;
-    serial(function () { return S.store.saveAnswer(gid, pid, payload); });
+    // 同じ回答行への連続書き込みは、通信中の1件＋最新の1件に圧縮する。
+    // ゲーム切替時に旧ゲームの確定回答を捨てないようキーはgid単位で持つ。
+    S.answerWrites.pending[gid + '/' + pid] = { gid: gid, pid: pid, payload: payload };
+    flushAnswerWrites();
   }
 
   function finalizeAnswer() {

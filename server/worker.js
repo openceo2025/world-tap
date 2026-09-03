@@ -13,6 +13,7 @@ const MAX_SEGMENTS = 16;
 const MAX_PATH_BYTES = 1000;
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
 const EVENT_KEEP = 5000;
+const ANSWER_PATH_RE = /^games\/[^/]+\/answers\/[^/]+$/;
 const SEGMENT_RE = /^[A-Za-z0-9_.~:@+-]{1,200}$/;
 const encoder = new TextEncoder();
 
@@ -103,7 +104,8 @@ async function currentRevision(db) {
   return Number(row?.rev || 0);
 }
 
-function eventStatements(db, path, data, now) {
+function eventStatements(db, path, data, now, emit = true) {
+  if (!emit) return [];
   return [
     db.prepare('INSERT INTO events (path, data, created_at) VALUES (?1, ?2, ?3)')
       .bind(path, data === null ? null : JSON.stringify(data), now),
@@ -112,13 +114,15 @@ function eventStatements(db, path, data, now) {
   ];
 }
 
-async function setDocument(db, path, data) {
+async function setDocument(db, path, data, { checkCapacity = true, emitEvent = true } = {}) {
   if (!isRecord(data)) throw new ApiError('invalid_argument', 'document body must be an object');
   if (jsonSize(data) > MAX_DOC_BYTES) throw new ApiError('invalid_argument', 'document too large');
-  const existing = await db.prepare('SELECT 1 AS present FROM documents WHERE path = ?1').bind(path).first();
-  if (!existing) {
-    const count = await db.prepare('SELECT COUNT(*) AS count FROM documents').first();
-    if (Number(count?.count || 0) >= MAX_DOCS) throw new ApiError('unavailable', 'store is full', 503);
+  if (checkCapacity) {
+    const existing = await db.prepare('SELECT 1 AS present FROM documents WHERE path = ?1').bind(path).first();
+    if (!existing) {
+      const count = await db.prepare('SELECT COUNT(*) AS count FROM documents').first();
+      if (Number(count?.count || 0) >= MAX_DOCS) throw new ApiError('unavailable', 'store is full', 503);
+    }
   }
   const now = Date.now();
   await db.batch([
@@ -126,7 +130,7 @@ async function setDocument(db, path, data) {
       INSERT INTO documents (path, data, updated_at) VALUES (?1, ?2, ?3)
       ON CONFLICT(path) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
     `).bind(path, JSON.stringify(data), now),
-    ...eventStatements(db, path, data, now),
+    ...eventStatements(db, path, data, now, emitEvent),
   ]);
 }
 
@@ -134,7 +138,9 @@ async function updateDocument(db, path, patch) {
   if (!isRecord(patch)) throw new ApiError('invalid_argument', 'document body must be an object');
   const current = await getDocument(db, path);
   if (!current) throw new ApiError('invalid_argument', 'document does not exist', 409);
-  await setDocument(db, path, deepMerge(current, patch));
+  // 存在確認は直前の getDocument で済んでいる。ホストのフェーズ更新や
+  // heartbeat で同じD1確認をもう一度行わない。
+  await setDocument(db, path, deepMerge(current, patch), { checkCapacity: false });
 }
 
 async function deleteDocument(db, path) {
@@ -290,13 +296,22 @@ async function apiRequest(request, env) {
   }
   if (url.pathname === '/api/set') {
     if (!validPath(path)) throw new ApiError('invalid_argument', 'bad document path');
-    await setDocument(db, path, body.data);
-    return jsonResponse({ rev: await currentRevision(db) });
+    // 回答は10秒間に何度も更新されるため、存在確認・全体件数確認・
+    // 書き込み後のrev確認を省いて、1回のD1 batchだけで処理する。
+    // 途中経過は結果画面に不要なのでイベントを発生させず、確定回答だけを
+    // SSEで配信する。途中経過自体はD1に保存されるため再入室時に復元できる。
+    const isAnswer = ANSWER_PATH_RE.test(path);
+    const isFinalAnswer = isRecord(body.data) && body.data.finalized === true;
+    await setDocument(db, path, body.data, {
+      checkCapacity: !isAnswer,
+      emitEvent: !isAnswer || isFinalAnswer,
+    });
+    return jsonResponse({ ok: true });
   }
   if (url.pathname === '/api/update') {
     if (!validPath(path)) throw new ApiError('invalid_argument', 'bad document path');
     await updateDocument(db, path, body.data);
-    return jsonResponse({ rev: await currentRevision(db) });
+    return jsonResponse({ ok: true });
   }
   if (url.pathname === '/api/delete') {
     if (!validPath(path)) throw new ApiError('invalid_argument', 'bad document path');
@@ -320,7 +335,15 @@ function delay(ms) {
 async function eventsResponse(request, env) {
   const db = dbOf(env);
   const requestUrl = new URL(request.url);
-  let lastId = Number(requestUrl.searchParams.get('since') || request.headers.get('Last-Event-ID') || 0);
+  // EventSourceの再接続ではURLのsinceよりLast-Event-IDを優先する。
+  // 初回接続だけクライアントが渡した現在位置を使い、同じURLでの再接続が
+  // 毎回同じ過去イベントを再送し続けるのを防ぐ。
+  const lastEventHeader = request.headers.get('Last-Event-ID');
+  let lastId = Number(
+    lastEventHeader !== null && lastEventHeader !== ''
+      ? lastEventHeader
+      : (requestUrl.searchParams.get('since') || 0),
+  );
   if (!Number.isFinite(lastId) || lastId < 0) lastId = 0;
   let cancelled = false;
   const stream = new ReadableStream({
@@ -343,7 +366,9 @@ async function eventsResponse(request, env) {
               }
             } else {
               controller.enqueue(encoder.encode(': keepalive\n\n'));
-              await delay(1000);
+              // D1への到達に数百msかかっても、変更通知を1秒単位で
+              // 待たせない。イベントがあるときは即座に次の取得へ進む。
+              await delay(150);
             }
           }
         } catch (error) {

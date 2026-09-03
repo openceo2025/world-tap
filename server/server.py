@@ -36,6 +36,7 @@ from urllib.parse import urlparse
 
 # ---------------------------------------------------------------- 定数
 SEGMENT_RE = re.compile(r'^[A-Za-z0-9_.~:@+-]{1,200}$')
+ANSWER_PATH_RE = re.compile(r'^games/[^/]+/answers/[^/]+$')
 MAX_SEGMENTS = 16
 MAX_PATH_BYTES = 1000
 MAX_DOC_BYTES = 256 * 1024          # 1ドキュメント 256KiB
@@ -144,7 +145,9 @@ class Store:
             if path not in self.docs and len(self.docs) >= MAX_DOCS:
                 raise ValueError('store is full')
             self.docs[path] = data
-            self._emit(path, data)
+            # 途中回答は結果画面に不要。保存は続け、確定回答だけ通知する。
+            if not ANSWER_PATH_RE.match(path) or data.get('finalized') is True:
+                self._emit(path, data)
             return self.rev
 
     def update(self, path, patch):
