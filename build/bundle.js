@@ -17,6 +17,11 @@ const safeJson = s => s.replace(/</g, '\\u003c');
 const html = `<meta charset="utf-8">
 <title>World Tap</title>
 <meta name="description" content="世界地図をクリックして国・地域の場所を当てる、最大20人の対戦クイズ。">
+<meta property="og:title" content="World Tap — 世界地図クリック対戦クイズ">
+<meta property="og:description" content="世界地図をクリックして国・地域の場所を当てる、最大20人の対戦クイズ。URLを開くだけで参加できます。">
+<meta property="og:type" content="website">
+<meta property="og:image" content="/og.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Noto+Sans+JP:wght@400;700;900&display=swap">
 <style>
@@ -37,6 +42,11 @@ const standalone = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>World Tap — 世界地図クリック対戦クイズ</title>
 <meta name="description" content="世界地図をクリックして国・地域の場所を当てる、最大20人の対戦クイズ。">
+<meta property="og:title" content="World Tap — 世界地図クリック対戦クイズ">
+<meta property="og:description" content="世界地図をクリックして国・地域の場所を当てる、最大20人の対戦クイズ。URLを開くだけで参加できます。">
+<meta property="og:type" content="website">
+<meta property="og:image" content="/og.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌏</text></svg>">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Noto+Sans+JP:wght@400;700;900&display=swap">
@@ -61,4 +71,7 @@ console.log('wrote', out, (fs.statSync(out).size / 1024).toFixed(0) + ' KB');
 
 const site = path.join(root, 'index.html');
 fs.writeFileSync(site, standalone);
+if (fs.existsSync(path.join(root, 'og.png'))) {
+  fs.copyFileSync(path.join(root, 'og.png'), path.join(root, 'dist/og.png'));
+}
 console.log('wrote', site, (fs.statSync(site).size / 1024).toFixed(0) + ' KB');

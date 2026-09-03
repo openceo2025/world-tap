@@ -662,7 +662,7 @@
   /* ---- Python バックエンド（LAN サーバー）用アダプタ ----
      REST で読み書きし、変更は Server-Sent Events で受け取る。
      ArtifactAdapter / LocalAdapter と同じ形なので、上位のゲームコードは何も変わらない。 */
-  function HttpAdapter(base) {
+  function HttpAdapter(base, mode) {
     var docListeners = [];
     var colListeners = [];
     var connected = false;
@@ -737,7 +737,7 @@
     connect();
 
     var api = {
-      mode: 'lan',
+      mode: mode || 'lan',
       onStatus: null,
       doc: function (path) {
         return {
@@ -776,7 +776,7 @@
     return api;
   }
 
-  /** LAN サーバー上で配信されているかを調べる */
+  /** HTTP バックエンド上で配信されているかを調べる */
   function probeHttp() {
     if (typeof fetch !== 'function' || typeof EventSource !== 'function') return Promise.resolve(null);
     if (window.location.protocol === 'file:') return Promise.resolve(null);
@@ -786,14 +786,18 @@
       var to = setTimeout(function () { finish(null); }, 2500);
       fetch('/api/ping', { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) { clearTimeout(to); finish(j && j.ok ? HttpAdapter('') : null); })
+        .then(function (j) {
+          clearTimeout(to);
+          // Python は従来どおり LAN の単一ルーム、Sites Worker は複数ルーム。
+          finish(j && j.ok ? HttpAdapter('', j.mode === 'hosted' ? 'shared' : 'lan') : null);
+        })
         ['catch'](function () { clearTimeout(to); finish(null); });
     });
   }
 
   /* 接続先の判定
        1. Artifact の db capability（claude.ai 上で公開したとき）
-       2. LAN の Python サーバー（/api/ping が応答するとき）
+       2. HTTP バックエンド（Python LAN または Sites Worker）
        3. どちらも無ければローカル疑似ストア（開発用・同一ブラウザ内のみ） */
   function connectStore() {
     var viaClaude = function () {
@@ -1540,6 +1544,9 @@
       }).then(function () {
         S.store.cleanupStaleRooms();
         enterRoom(code);
+        // 作成直後に参加URLのコピーを試みる。ブラウザがユーザー操作の
+        // 継続を認めない場合でも、ロビーのボタンから確実に再試行できる。
+        setTimeout(function () { copyRoomLink(); }, 0);
       });
     });
   }
@@ -2104,14 +2111,18 @@
     UI.lbRoomCard.style.display = isSingleRoom() ? 'none' : '';
     UI.lbLanCard.style.display = isSingleRoom() ? '' : 'none';
     if (isSingleRoom()) UI.lbLanUrl.textContent = window.location.origin + '/';
-    if (FRAMED) {
+    var canShareFullUrl = !FRAMED || (S.store && S.store.mode === 'shared');
+    if (!canShareFullUrl) {
       UI.lbUrl.style.display = 'none';
       UI.lbCopy.textContent = 'ルームコードをコピー';
       UI.lbCopy.style.width = '100%';
       UI.lbShareHint.textContent = 'このページのリンクを共有し、上のルームコードを伝えてください';
     } else {
+      UI.lbUrl.style.display = '';
+      UI.lbCopy.style.width = '';
       UI.lbUrl.value = shareUrl();
       UI.lbShareHint.textContent = 'このURLを開くだけで参加できます';
+      UI.lbCopy.textContent = '参加URLをコピー';
     }
     UI.lbCount.textContent = '';
     UI.lbCount.appendChild(document.createTextNode(String(S.participants.length)));
@@ -2138,6 +2149,29 @@
       u.searchParams.set('room', S.roomId);
       return u.toString();
     } catch (e) { return String(window.location.href); }
+  }
+
+  function copyRoomLink() {
+    if (!S.roomId) return Promise.resolve(false);
+    var framedCodeOnly = FRAMED && (!S.store || S.store.mode !== 'shared');
+    var text = framedCodeOnly ? S.roomId : shareUrl();
+    var done = function () {
+      UI.lbCopy.textContent = framedCodeOnly ? 'コピーしました' : '参加URLをコピーしました';
+      setTimeout(function () { UI.lbCopy.textContent = framedCodeOnly ? 'コピー' : '参加URLをコピー'; }, 1800);
+      return true;
+    };
+    var fallback = function () {
+      if (!UI.lbUrl || !UI.lbUrl.select) return false;
+      UI.lbUrl.select();
+      try {
+        if (document.execCommand('copy')) return done();
+      } catch (e) { /* clipboard API が使えない環境 */ }
+      return false;
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(done, fallback);
+    }
+    return Promise.resolve(fallback());
   }
 
   function myAnswerFor(q) {
@@ -2555,10 +2589,7 @@
     UI.boardBack.addEventListener('click', function () { S.screen = 'boot'; showScreen('boot'); });
 
     UI.lbCopy.addEventListener('click', function () {
-      var text = FRAMED ? S.roomId : shareUrl();
-      var done = function () { UI.lbCopy.textContent = 'コピーしました'; setTimeout(function () { UI.lbCopy.textContent = 'コピー'; }, 1600); };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { UI.lbUrl.select(); });
-      else { UI.lbUrl.select(); try { document.execCommand('copy'); done(); } catch (e) {} }
+      copyRoomLink();
     });
     UI.lbDiffs.addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('.diff-opt') : null;
