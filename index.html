@@ -1700,7 +1700,9 @@ button { font: inherit; color: inherit; }
         snapshotTimer = null;
         if (!replayEnabled || snapshotBusy) return;
         snapshotBusy = true;
-        snapshotSubscriptions()['catch'](function (e) {
+        snapshotSubscriptions().then(function () {
+          if (api.onStatus) api.onStatus(true);
+        }, function (e) {
           if (api.onStatus) api.onStatus(false);
           console.warn('[snapshot sync]', e);
         }).then(function () {
