@@ -17,4 +17,16 @@ const G20 = ['ARG','AUS','BRA','CAN','CHN','FRA','DEU','IND','IDN','ITA','JPN','
 //  ブラジル/インドネシア等は加盟交渉中で未加盟のため含めない）
 const OECD = ['AUS','AUT','BEL','CAN','CHL','COL','CRI','CZE','DNK','EST','FIN','FRA','DEU','GRC','HUN','ISL','IRL','ISR','ITA','JPN','KOR','LVA','LTU','LUX','MEX','NLD','NZL','NOR','POL','PRT','SVK','SVN','ESP','SWE','CHE','TUR','GBR','USA'];
 const MEDIUM_POOL = Array.from(new Set([...G20,...OECD]));
-module.exports = { UN_MEMBERS, NON_UN_NOC, HARD_POOL, G20, OECD, MEDIUM_POOL, EASY_POOL: G20 };
+
+// 特別問題セット: リクエストされた27か国・地域を、この順番で収録する。
+// 表示名は build-master.js が生成する entities の日本語名を利用する。
+const SPECIAL_POOL = [
+  'PAK','KEN','UZB','PER','MAR','SAU','CHL','ARE','FJI',
+  'ARG','COL','ECU','ZAF','PHL','LKA','CRI','GTM','KWT',
+  'QAT','OMN','BHR','AUS','NZL','HKG','SGP','TWN','JPN'
+];
+
+module.exports = {
+  UN_MEMBERS, NON_UN_NOC, HARD_POOL, G20, OECD, MEDIUM_POOL,
+  SPECIAL_POOL, EASY_POOL: G20
+};

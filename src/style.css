@@ -44,6 +44,7 @@ html, body {
   margin: 0;
   padding: 0;
   height: 100%;
+  min-height: 100%;
   background: var(--ink);
   color: var(--paper);
   font-family: var(--font-jp);
@@ -66,6 +67,7 @@ button { font: inherit; color: inherit; }
 /* ---------- 骨格 ---------- */
 #app {
   height: 100vh;
+  height: 100dvh;
   min-height: 560px;
   display: grid;
   grid-template-rows: 46px 1fr;
@@ -197,7 +199,7 @@ button { font: inherit; color: inherit; }
   height: 100%;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: 24px 24px calc(24px + env(safe-area-inset-bottom));
   overflow-y: auto;
 }
 .boot-inner { width: min(960px, 100%); display: grid; gap: 26px; }
@@ -241,7 +243,7 @@ button { font: inherit; color: inherit; }
   display: grid;
   grid-template-columns: minmax(300px, 380px) 1fr;
   gap: 20px;
-  padding: 20px;
+  padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
   overflow: hidden;
 }
 @media (max-width: 900px) { .lobby { grid-template-columns: 1fr; } }
@@ -410,7 +412,7 @@ button { font: inherit; color: inherit; }
    右下だと南アメリカ、左下だとアフリカ南部のタップを奪ってしまうため。 */
 .zoomctl {
   position: absolute; left: 50%; transform: translateX(-50%);
-  bottom: 10px; z-index: 6;
+  bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 6;
   display: flex; flex-direction: row; gap: 5px;
 }
 .zbtn {
@@ -567,7 +569,7 @@ button { font: inherit; color: inherit; }
 /* 凡例 */
 .legend {
   position: absolute;
-  left: 14px; bottom: 12px;
+  left: 14px; bottom: calc(12px + env(safe-area-inset-bottom));
   display: flex; flex-wrap: wrap; gap: 6px 14px;
   padding: 9px 13px;
   border-radius: var(--r-m);
@@ -609,7 +611,7 @@ button { font: inherit; color: inherit; }
   display: grid;
   grid-template-rows: auto auto 1fr auto;
   gap: 10px;
-  padding: 14px;
+  padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
   min-width: 300px;
   overflow: hidden;
 }
@@ -660,7 +662,7 @@ button { font: inherit; color: inherit; }
   gap: 8px; width: min(660px, 100%);
   transform-origin: bottom center;
 }
-.rank-foot { padding: 14px 20px 18px; display: grid; justify-items: center; gap: 8px; }
+.rank-foot { padding: 14px 20px calc(18px + env(safe-area-inset-bottom)); display: grid; justify-items: center; gap: 8px; }
 .tap-hint {
   font-size: 14px; color: var(--dim);
   display: inline-flex; align-items: center; gap: 10px;
@@ -737,7 +739,7 @@ button { font: inherit; color: inherit; }
   color: var(--dim); font-size: 13px; cursor: pointer;
 }
 .tab[aria-selected="true"] { border-color: var(--beam); color: var(--paper); background: rgba(86, 215, 255, .12); }
-.board-scroll { overflow-y: auto; padding: 0 22px 12px; }
+.board-scroll { overflow-y: auto; padding: 0 22px calc(12px + env(safe-area-inset-bottom)); }
 .board-list { display: grid; gap: 6px; max-width: 1000px; margin: 0 auto; }
 .board-row {
   display: grid;
@@ -767,11 +769,12 @@ button { font: inherit; color: inherit; }
 .badge.easy { color: #7ee0b0; border-color: #2b6a4d; background: rgba(47, 208, 125, .12); }
 .badge.medium { color: #8ccdff; border-color: #2b5478; background: rgba(86, 215, 255, .12); }
 .badge.hard { color: #ffb0c4; border-color: #7a3247; background: rgba(255, 77, 109, .12); }
-.board-foot { padding: 12px 22px 18px; display: flex; gap: 12px; justify-content: center; align-items: center; flex-wrap: wrap; }
+.badge.special { color: #ffd58a; border-color: #806126; background: rgba(255, 182, 72, .14); }
+.board-foot { padding: 12px 22px calc(18px + env(safe-area-inset-bottom)); display: flex; gap: 12px; justify-content: center; align-items: center; flex-wrap: wrap; }
 .empty-note { text-align: center; color: var(--dim); padding: 40px 20px; font-size: 14px; line-height: 1.9; }
 
 /* 汎用センター配置画面 */
-.center-box { height: 100%; display: grid; place-items: center; padding: 24px; }
+.center-box { height: 100%; display: grid; place-items: center; padding: 24px 24px calc(24px + env(safe-area-inset-bottom)); }
 .msg-card { padding: 30px 34px; max-width: 460px; display: grid; gap: 14px; text-align: center; }
 .msg-card h2 { margin: 0; font-size: 20px; }
 
@@ -812,7 +815,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- 低い画面（スマホ横持ちなど）: HUD を地図へ重ねて面積を稼ぐ ---------- */
 @media (max-height: 560px) {
-  #app { grid-template-rows: 26px 1fr; min-height: 0; }
+  #app { grid-template-rows: 26px 1fr; min-height: 0; height: 100vh; height: 100dvh; }
   #topbar { padding: 0 8px; gap: 8px; }
   .brand { font-size: 11px; letter-spacing: .1em; }
   .brand small, .brand i { display: none; }
@@ -863,11 +866,11 @@ button { font: inherit; color: inherit; }
   .res-row .tm { font-size: 11px; }
   /* 凡例は縦並びにして、下中央の操作パネルと重ならないようにする */
   .legend {
-    left: 6px; bottom: 6px; padding: 5px 8px;
+    left: 6px; bottom: calc(6px + env(safe-area-inset-bottom)); padding: 5px 8px;
     font-size: 9px; gap: 2px; flex-direction: column; flex-wrap: nowrap;
   }
   .legend .sw { width: 10px; height: 10px; }
-  .zoomctl { bottom: 6px; gap: 4px; }
+  .zoomctl { bottom: calc(6px + env(safe-area-inset-bottom)); gap: 4px; }
   /* 結果一覧を開いている間は、地図の見えている幅の中央へ寄せる */
   .arena.with-side:not(.side-collapsed) .zoomctl { left: calc(50% - min(160px, 23%)); }
   .zoomhint { display: none; }
@@ -903,7 +906,7 @@ button { font: inherit; color: inherit; }
   .plate .p-name { font-size: 15px; }
   .plate .p-score b { font-size: 24px; }
   .board-head { padding: 8px 14px 6px; }
-  .board-scroll { padding: 0 14px 8px; }
+  .board-scroll { padding: 0 14px calc(8px + env(safe-area-inset-bottom)); }
   .board-row { padding: 7px 12px; grid-template-columns: 46px 1fr 132px 74px 62px; }
   .bd-time b { font-size: 26px; }
 }

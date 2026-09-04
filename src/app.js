@@ -104,7 +104,8 @@
     DIFFS: [
       { key: 'easy', label: '初級', desc: 'G20の19か国', count: MASTER.pools.easy.length },
       { key: 'medium', label: '中級', desc: 'G20 + OECD加盟国', count: MASTER.pools.medium.length },
-      { key: 'hard', label: '上級', desc: 'オリンピック参加206の国・地域', count: MASTER.pools.hard.length }
+      { key: 'hard', label: '上級', desc: 'オリンピック参加206の国・地域', count: MASTER.pools.hard.length },
+      { key: 'special', label: '特別問題セット', desc: '指定された27か国・地域', count: MASTER.pools.special.length }
     ],
     diffLabel: function (k) {
       for (var i = 0; i < this.DIFFS.length; i++) if (this.DIFFS[i].key === k) return this.DIFFS[i].label;
@@ -1417,7 +1418,7 @@
     t.appendChild(el('div', 'note', 'このアプリで行われた全ルーム・全ゲームの記録。1ゲーム＝1記録。正解数が多い順、同数ならTIMEが短い順。'));
     head.appendChild(t);
     UI.boardTabs = el('div', 'tabs');
-    [['all', 'ALL'], ['easy', '初級'], ['medium', '中級'], ['hard', '上級']].forEach(function (x) {
+    [['all', 'ALL'], ['easy', '初級'], ['medium', '中級'], ['hard', '上級'], ['special', '特別問題セット']].forEach(function (x) {
       var b = el('button', 'tab', x[1]);
       b.dataset.filter = x[0];
       b.setAttribute('aria-selected', x[0] === 'all' ? 'true' : 'false');
@@ -1471,7 +1472,7 @@
     participants: [],
     game: null,
     answers: {},           // pid -> {pid, nickname, a:{q:{s,ms}}}
-    leaderboard: { easy: [], medium: [], hard: [] },
+    leaderboard: { easy: [], medium: [], hard: [], special: [] },
     me: null,              // {pid, nickname}
     hostToken: null,
     isHost: false,
@@ -1942,7 +1943,7 @@
 
   function watchLeaderboards() {
     if (S.unsub.lb.length) return;
-    ['easy', 'medium', 'hard'].forEach(function (d) {
+    ['easy', 'medium', 'hard', 'special'].forEach(function (d) {
       S.unsub.lb.push(S.store.watchLeaderboard(d, function (doc) {
         S.leaderboard[d] = (doc && doc.entries) || [];
         if (S.screen === 'board') renderBoard();
@@ -2702,7 +2703,7 @@
   /* ---- 通算ランキング ---- */
   function boardEntries() {
     var list = [];
-    ['easy', 'medium', 'hard'].forEach(function (d) {
+    ['easy', 'medium', 'hard', 'special'].forEach(function (d) {
       (S.leaderboard[d] || []).forEach(function (e) { list.push(e); });
     });
     if (S.boardFilter !== 'all') list = list.filter(function (e) { return e.d === S.boardFilter; });
@@ -2867,6 +2868,10 @@
     ok(MASTER.pools.easy.length === 19, 'easy=19');
     ok(MASTER.pools.medium.length === 46, 'medium=46');
     ok(MASTER.pools.hard.length === 206, 'hard=206');
+    ok(MASTER.pools.special.length === 27, 'special=27');
+    ok(MASTER.pools.special.join(',') ===
+      'PAK,KEN,UZB,PER,MAR,SAU,CHL,ARE,FJI,ARG,COL,ECU,ZAF,PHL,LKA,CRI,GTM,KWT,QAT,OMN,BHR,AUS,NZL,HKG,SGP,TWN,JPN',
+      'special countries');
     var markerSet = {};
     MAP.markers.forEach(function (m) { markerSet[m.id] = 1; });
     var bad = MASTER.pools.hard.filter(function (id) {
@@ -2880,7 +2885,7 @@
     ok(MASTER.pools.medium.every(function (i) { return MASTER.pools.hard.indexOf(i) >= 0; }), 'medium⊂hard');
 
     // #73 問題生成
-    ['easy', 'medium', 'hard'].forEach(function (d) {
+    ['easy', 'medium', 'hard', 'special'].forEach(function (d) {
       var q = pickQuestions(d);
       ok(q.length === 10, d + ' 10問');
       ok(new Set(q).size === 10, d + ' 重複なし');
@@ -2928,7 +2933,7 @@
     ok(rows[0].ms <= rows[1].ms, '#77 正解者は速い順');
 
     if (fails.length) console.error('[selftest] NG:', fails);
-    else console.log('[selftest] OK — pools 19/46/206, 206 clickable, scoring & ranking verified');
+    else console.log('[selftest] OK — pools 19/46/206/27, 206 clickable, scoring & ranking verified');
     return fails;
   }
 
