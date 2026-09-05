@@ -192,12 +192,21 @@
        viewBox を動かすだけなので、当たり判定は getScreenCTM 経由で自動的に追随する。
        マーカーや枠線は画面上の大きさを保ちたいので、ズーム倍率で割って描き直す。 */
     var view = { z: 1, x: 0, y: 0 };
-    var Z_MIN = 1, Z_MAX = 14;
+    // 全体表示では上下に少し余白を作る。低い横画面でも北側の国をHUDに隠さず、
+    // 南極も下端の操作パネルに重ならないようにする。
+    var BASE_ZOOM = .92, BASE_Y_BIAS = 18;
+    var Z_MIN = .92, Z_MAX = 14;
+    var focusOverscroll = false;
     var badgeNodes = [];
     function clampView() {
       var w = MAP.w / view.z, h = MAP.h / view.z;
-      view.x = Math.min(Math.max(view.x, 0), MAP.w - w);
-      view.y = Math.min(Math.max(view.y, 0), MAP.h - h);
+      var extra = focusOverscroll ? .45 : 0;
+      var minX = Math.min(0, MAP.w - w) - w * extra;
+      var maxX = Math.max(0, MAP.w - w) + w * extra;
+      var minY = Math.min(0, MAP.h - h) - h * extra;
+      var maxY = Math.max(0, MAP.h - h) + h * extra;
+      view.x = Math.min(Math.max(view.x, minX), maxX);
+      view.y = Math.min(Math.max(view.y, minY), maxY);
       return [w, h];
     }
     function scaleDecor() {
@@ -289,7 +298,16 @@
        1本指: 短く触れれば回答（合成 click に任せる）、動かせばパン
        2本指: 2点の中間を固定してピンチズーム
        いずれもブラウザ側のスクロール/ズームは touch-action:none で止める。 */
-    var touch = null;
+    var touch = null, pendingTap = null;
+    function commitTouchTap(gesture, clientX, clientY) {
+      var hit = document.elementFromPoint(clientX, clientY);
+      var tapEvt = { clientX: clientX, clientY: clientY, target: hit || svg };
+      var id = resolve(tapEvt);
+      if (!id) return;
+      suppressClickUntil = Date.now() + 600;
+      if (mode === 'pick' && onPick) onPick(id, gesture.startedAt);
+      else if (mode === 'view' && onInspect) onInspect(id, tapEvt);
+    }
     function touchDist(t) {
       return Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
     }
@@ -301,8 +319,13 @@
       var ts = evt.touches;
       suppressClickUntil = 0;
       if (ts.length === 1) {
-        touch = { kind: 'pan', x: ts[0].clientX, y: ts[0].clientY, vx: view.x, vy: view.y, moved: 0 };
+        touch = {
+          kind: 'pan', x: ts[0].clientX, y: ts[0].clientY,
+          vx: view.x, vy: view.y, moved: 0, startedAt: performance.now()
+        };
+        pendingTap = touch;
       } else if (ts.length === 2) {
+        pendingTap = null;
         var mid = touchMid(ts);
         touch = {
           kind: 'pinch', d0: touchDist(ts), z0: view.z,
@@ -326,6 +349,7 @@
         var dx = ts[0].clientX - touch.x, dy = ts[0].clientY - touch.y;
         touch.moved = Math.max(touch.moved, Math.abs(dx) + Math.abs(dy));
         if (touch.moved < 10) return;       // 指はぶれるのでしきい値はマウスより大きく
+        pendingTap = null;
         evt.preventDefault();
         var r = svg.getBoundingClientRect();
         if (!r.width) return;
@@ -335,15 +359,25 @@
         applyView(true);
       }
     }, { passive: false });
-    function endTouch() {
+    function endTouch(evt, cancelled) {
       if (!touch) return;
-      if (touch.moved >= 10) blockClick();           // 動かしたぶんは回答にしない
+      var gesture = touch;
       touch = null;
+      if (!cancelled && gesture.kind === 'pan' && gesture.moved < 10 && evt.changedTouches.length) {
+        // iOS/Safariの合成 click を待たず、touchend時点で回答を確定する。
+        // タップ開始時刻を採用するので、低速端末の描画遅延で締切を跨いでも
+        // 締切前に触れていれば回答として残る。
+        var t = evt.changedTouches[0];
+        commitTouchTap(gesture, t.clientX, t.clientY);
+      } else if (gesture.moved >= 10) {
+        blockClick();                                      // 動かしたぶんは回答にしない
+      }
+      pendingTap = null;
       if (hoverId) { var prev = hoverId; hoverId = null; paint(prev); }
       applyView();
     }
-    svg.addEventListener('touchend', endTouch, { passive: true });
-    svg.addEventListener('touchcancel', endTouch, { passive: true });
+    svg.addEventListener('touchend', function (evt) { endTouch(evt, false); }, { passive: true });
+    svg.addEventListener('touchcancel', function (evt) { endTouch(evt, true); }, { passive: true });
 
     function classOf(id) {
       var c = styled[id] || '';
@@ -478,7 +512,32 @@
         var r = svg.getBoundingClientRect();
         zoomAt(r.left + r.width / 2, r.top + r.height / 2, f);
       },
-      resetView: function () { view.z = 1; view.x = 0; view.y = 0; applyView(); },
+      resetView: function () {
+        focusOverscroll = false;
+        view.z = BASE_ZOOM;
+        view.x = (MAP.w - MAP.w / BASE_ZOOM) / 2;
+        view.y = (MAP.h - MAP.h / BASE_ZOOM) / 2 - BASE_Y_BIAS;
+        applyView();
+      },
+      /** 対象国を、結果一覧を避けたマップ領域の中央へ寄せて少し拡大する。 */
+      focusPoint: function (pt, zoom, clientX, clientY) {
+        if (!pt) return;
+        var r = svg.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        focusOverscroll = true;
+        view.z = Math.min(Math.max(zoom || 1.18, Z_MIN), Z_MAX);
+        var localX = (clientX == null ? r.left + r.width / 2 : clientX) - r.left;
+        var localY = (clientY == null ? r.top + r.height / 2 : clientY) - r.top;
+        view.x = pt[0] - (localX / r.width) * (MAP.w / view.z);
+        view.y = pt[1] - (localY / r.height) * (MAP.h / view.z);
+        applyView();
+      },
+      flushPendingTap: function () {
+        if (!pendingTap || pendingTap.kind !== 'pan' || pendingTap.moved >= 10) return;
+        var p = pendingTap;
+        pendingTap = null;
+        commitTouchTap(p, p.x, p.y);
+      },
       getZoom: function () { return view.z; },
       onZoom: null,
       setPickHandler: function (fn) { onPick = fn; },
@@ -1113,6 +1172,8 @@
     c1.appendChild(el('div', 'label', 'ニックネーム'));
     UI.bootHostNick = el('input', 'field');
     UI.bootHostNick.type = 'text'; UI.bootHostNick.maxLength = 40; UI.bootHostNick.placeholder = '例：地理王';
+    UI.bootHostNick.autocomplete = 'nickname';
+    UI.bootHostNick.autocorrect = 'off'; UI.bootHostNick.spellcheck = false;
     c1.appendChild(UI.bootHostNick);
     UI.bootCreateErr = el('div', 'err');
     c1.appendChild(UI.bootCreateErr);
@@ -1127,11 +1188,17 @@
     c2.appendChild(el('div', 'label', 'ルームコード'));
     UI.bootCode = el('input', 'field code');
     UI.bootCode.type = 'text'; UI.bootCode.maxLength = 4; UI.bootCode.placeholder = 'ABCD';
+    UI.bootCode.setAttribute('inputmode', 'latin');
     UI.bootCode.setAttribute('autocapitalize', 'characters');
+    UI.bootCode.setAttribute('autocomplete', 'off');
+    UI.bootCode.setAttribute('autocorrect', 'off');
+    UI.bootCode.spellcheck = false;
     c2.appendChild(UI.bootCode);
     c2.appendChild(el('div', 'label', 'ニックネーム'));
     UI.bootNick = el('input', 'field');
     UI.bootNick.type = 'text'; UI.bootNick.maxLength = 40; UI.bootNick.placeholder = '例：ねこ123';
+    UI.bootNick.autocomplete = 'nickname';
+    UI.bootNick.autocorrect = 'off'; UI.bootNick.spellcheck = false;
     c2.appendChild(UI.bootNick);
     UI.bootJoinErr = el('div', 'err');
     c2.appendChild(UI.bootJoinErr);
@@ -1485,6 +1552,7 @@
     offsetSamples: [],
     q: null,               // {index, targetId, t0, tEnd, sel, ms, finalized}
     myAnswers: {},         // {q: {s, ms}}
+    resultViewIndex: -1,
     screen: 'boot',
     reveal: 0,
     revealDone: false,
@@ -1603,6 +1671,12 @@
     var n = nickLength(v);
     if (n > 20) return { ok: false, msg: 'ニックネームは20文字までです' };
     return { ok: true, value: v };
+  }
+
+  function normalizeRoomCode(raw) {
+    var v = String(raw || '');
+    try { v = v.normalize('NFKC'); } catch (e) {}
+    return v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   }
 
   function createRoom(nickname) {
@@ -1770,7 +1844,7 @@
   }
 
   function joinRoom(code, nickname) {
-    code = String(code || '').toUpperCase().trim();
+    code = normalizeRoomCode(code);
     if (!/^[A-Z0-9]{4}$/.test(code)) return Promise.reject(new Error('ルームコードは4文字です'));
     return S.store.getRoom(code).then(function (room) {
       if (!room) throw new Error('ルームが見つかりません');
@@ -2023,6 +2097,7 @@
     worldMap.setSelection(null);
     worldMap.clearResult();
     worldMap.resetView();
+    S.resultViewIndex = -1;
     UI.detail.classList.remove('on');
     startTimerLoop();
   }
@@ -2101,9 +2176,9 @@
     }, Math.max(0, S.q.tEnd - performance.now()) + 40);
   }
 
-  function onPickEntity(eid) {
+  function onPickEntity(eid, touchStartedAt) {
     if (!S.q || S.q.finalized) return;
-    var t = performance.now();
+    var t = touchStartedAt == null ? performance.now() : touchStartedAt;
     if (t < S.q.t0 || t >= S.q.tEnd) return;      // 10.000秒以降は回答変更不可
     S.q.sel = eid;
     S.q.ms = Math.round(clamp(t - S.q.t0, 0, QUESTION_MS));
@@ -2138,6 +2213,7 @@
 
   function finalizeAnswer() {
     if (!S.q || S.q.finalized) return;
+    if (worldMap.flushPendingTap) worldMap.flushPendingTap();
     S.q.finalized = true;
     writeAnswer(true);   // 無回答も記録して結果一覧を安定させる
     worldMap.setSelection(null);
@@ -2424,6 +2500,27 @@
     }
   }
 
+  function focusResultMap(target, idx) {
+    if (S.resultViewIndex === idx) return;
+    S.resultViewIndex = idx;
+    var defer = window.requestAnimationFrame || function (fn) { window.setTimeout(fn, 0); };
+    defer(function () {
+      if (!S.room || effectivePhase() !== 'QRESULT' || S.room.qIndex !== idx) return;
+      var pt = worldMap.pointOf(target);
+      var mapRect = UI.mapWrap.getBoundingClientRect();
+      if (!pt || !mapRect.width || !mapRect.height) return;
+
+      // 横持ちの低い画面では結果一覧が地図の右側へ重なるため、
+      // 一覧の左端を地図の右端として扱い、その範囲の中央へ寄せる。
+      var right = mapRect.right;
+      var sideRect = UI.sideWrap.getBoundingClientRect();
+      if (sideRect.width > 1 && sideRect.left > mapRect.left + 4 && sideRect.left < mapRect.right - 4) {
+        right = sideRect.left;
+      }
+      worldMap.focusPoint(pt, 1.18, (mapRect.left + right) / 2, mapRect.top + mapRect.height / 2);
+    });
+  }
+
   function renderPlay() {
     var phase = effectivePhase();
     var idx = S.room.qIndex;
@@ -2537,6 +2634,7 @@
     UI.sideWait.textContent = last ? 'ホストが結果発表するのを待っています…' : 'ホストが次の問題へ進むのを待っています…';
     UI.nextBtn.onclick = last ? hostFinishGame : hostNextQuestion;
 
+    focusResultMap(target, idx);
     if (S.detailEid) openDetail(S.detailEid, null, true);
   }
 
@@ -2770,9 +2868,6 @@
         UI.bootJoinErr.textContent = e.message || '参加できませんでした';
       }).then(function () { S.busy = false; updateBootButtons(); });
     });
-    UI.bootCode.addEventListener('input', function () {
-      UI.bootCode.value = UI.bootCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-    });
     UI.bootNick.addEventListener('keydown', function (e) { if (e.key === 'Enter') UI.bootJoin.click(); });
     UI.bootHostNick.addEventListener('keydown', function (e) { if (e.key === 'Enter') UI.bootCreate.click(); });
     UI.bootBoard.addEventListener('click', function () { showScreen('board'); S.screen = 'board'; renderBoard(); });
@@ -2845,6 +2940,11 @@
     window.addEventListener('resize', function () {
       if (S.screen === 'rank') fitStack();
     });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', function () {
+        if (S.screen === 'rank') fitStack();
+      });
+    }
     window.addEventListener('pagehide', sendLeaveBeacon);
     window.addEventListener('beforeunload', sendLeaveBeacon);
     document.addEventListener('click', function (e) {

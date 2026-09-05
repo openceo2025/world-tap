@@ -902,6 +902,11 @@ button { font: inherit; color: inherit; }
   .boot-col .btn.big { font-size: 15px; padding: 11px 20px; }
   .boot-col .err { min-height: 0; font-size: 11px; }
   .rank-head { padding: 6px 14px 0; }
+  .rank { min-height: 0; }
+  .stack-area { min-height: 0; padding: 4px 12px 0; }
+  .rank-foot { min-height: 0; padding: 4px 10px calc(8px + env(safe-area-inset-bottom)); gap: 4px; }
+  .tap-hint { font-size: 11px; }
+  .rank-foot .btn.big { font-size: 13px; padding: 8px 16px; }
   .plate { padding: 6px 12px; gap: 10px; }
   .plate .p-name { font-size: 15px; }
   .plate .p-score b { font-size: 24px; }
