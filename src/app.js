@@ -90,6 +90,13 @@
     return 'hsl(' + h + ' 70% 66%)';
   }
   function nowMs() { return Date.now(); }
+  function isCompactViewport() {
+    var coarse = false;
+    try {
+      coarse = window.matchMedia ? window.matchMedia('(pointer: coarse)').matches : ('ontouchstart' in window);
+    } catch (e) {}
+    return coarse && (window.innerWidth <= 1100 || window.innerHeight <= 800);
+  }
 
   /* ===================================================================
      1. master（国・地域マスタ）
@@ -192,9 +199,10 @@
        viewBox を動かすだけなので、当たり判定は getScreenCTM 経由で自動的に追随する。
        マーカーや枠線は画面上の大きさを保ちたいので、ズーム倍率で割って描き直す。 */
     var view = { z: 1, x: 0, y: 0 };
-    // 全体表示では上下に少し余白を作る。低い横画面でも北側の国をHUDに隠さず、
-    // 南極も下端の操作パネルに重ならないようにする。
+    // 全体表示では上下に少し余白を作る。低い横画面では南極を初期表示から外し、
+    // 北側の国が上部HUDに隠れにくいように地図全体を少し下へ送る。
     var BASE_ZOOM = .92, BASE_Y_BIAS = 18;
+    var MOBILE_BASE_ZOOM = 1.12, MOBILE_BASE_Y_BIAS = 90;
     var Z_MIN = .92, Z_MAX = 14;
     var focusOverscroll = false;
     var badgeNodes = [];
@@ -514,9 +522,11 @@
       },
       resetView: function () {
         focusOverscroll = false;
-        view.z = BASE_ZOOM;
-        view.x = (MAP.w - MAP.w / BASE_ZOOM) / 2;
-        view.y = (MAP.h - MAP.h / BASE_ZOOM) / 2 - BASE_Y_BIAS;
+        var z = isCompactViewport() ? MOBILE_BASE_ZOOM : BASE_ZOOM;
+        var bias = isCompactViewport() ? MOBILE_BASE_Y_BIAS : BASE_Y_BIAS;
+        view.z = z;
+        view.x = (MAP.w - MAP.w / z) / 2;
+        view.y = (MAP.h - MAP.h / z) / 2 - bias;
         applyView();
       },
       /** 対象国を、結果一覧を避けたマップ領域の中央へ寄せて少し拡大する。 */
@@ -2511,19 +2521,31 @@
     S.resultViewIndex = idx;
     var defer = window.requestAnimationFrame || function (fn) { window.setTimeout(fn, 0); };
     defer(function () {
-      if (!S.room || effectivePhase() !== 'QRESULT' || S.room.qIndex !== idx) return;
-      var pt = worldMap.pointOf(target);
-      var mapRect = UI.mapWrap.getBoundingClientRect();
-      if (!pt || !mapRect.width || !mapRect.height) return;
+      // サイドパネルの開閉アニメーションと、PCの2カラム縮小が終わってから
+      // 地図領域を測る。途中の幅で測ると、答えの国がパネルの下へずれる。
+      window.setTimeout(function () {
+        if (!S.room || effectivePhase() !== 'QRESULT' || S.room.qIndex !== idx) return;
+        var pt = worldMap.pointOf(target);
+        var mapRect = UI.mapWrap.getBoundingClientRect();
+        if (!pt || !mapRect.width || !mapRect.height) return;
 
-      // 横持ちの低い画面では結果一覧が地図の右側へ重なるため、
-      // 一覧の左端を地図の右端として扱い、その範囲の中央へ寄せる。
-      var right = mapRect.right;
-      var sideRect = UI.sideWrap.getBoundingClientRect();
-      if (sideRect.width > 1 && sideRect.left > mapRect.left + 4 && sideRect.left < mapRect.right - 4) {
-        right = sideRect.left;
-      }
-      worldMap.focusPoint(pt, 1.18, (mapRect.left + right) / 2, mapRect.top + mapRect.height / 2);
+        var right = mapRect.right;
+        if (!UI.arena.classList.contains('side-collapsed')) {
+          if (isCompactViewport()) {
+            // モバイルはパネルが地図の上に重なるため、実際のパネル幅を
+            // レイアウト値から先に引いて、見えている左側だけを表示中心にする。
+            right = mapRect.right - Math.min(320, mapRect.width * .46);
+          } else {
+            // PCはパネルが地図の外側にあるので、確定後の境界を使う。
+            var sideRect = UI.sideWrap.getBoundingClientRect();
+            if (sideRect.width > 1 && sideRect.left > mapRect.left + 4 && sideRect.left < mapRect.right - 4) {
+              right = sideRect.left;
+            }
+          }
+        }
+        // 結果では答えの国を見失わないよう、通常表示の約2倍まで拡大する。
+        worldMap.focusPoint(pt, 2.0, (mapRect.left + right) / 2, mapRect.top + mapRect.height / 2);
+      }, 380);
     });
   }
 
