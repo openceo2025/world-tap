@@ -1400,6 +1400,11 @@
     UI.zoomBox.appendChild(UI.zoomOut);
     UI.zoomBox.appendChild(UI.zoomReset);
     UI.zoomBox.appendChild(UI.sideToggle);
+    UI.fullscreenBtn = el('button', 'fullscreen-toggle');
+    UI.fullscreenBtn.type = 'button';
+    UI.fullscreenBtn.setAttribute('aria-label', '全画面表示');
+    UI.fullscreenBtn.title = '全画面表示';
+    UI.fullscreenBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"></path></svg>';
     UI.zoomHint = el('div', 'zoomhint', 'ホイールで拡大・ドラッグで移動');
 
     UI.drain = el('div', 'drain');
@@ -1407,6 +1412,7 @@
     UI.drain.appendChild(UI.drainFill);
     UI.ghost = el('div', 'tickghost');
     UI.mapWrap.appendChild(UI.zoomBox);
+    UI.mapWrap.appendChild(UI.fullscreenBtn);
     UI.mapWrap.appendChild(UI.zoomHint);
     UI.mapWrap.appendChild(UI.drain);
     UI.mapWrap.appendChild(UI.ghost);
@@ -2909,6 +2915,45 @@
     UI.sideToggle.addEventListener('click', function () {
       UI.arena.classList.toggle('side-collapsed');
     });
+
+    function fullscreenElement() {
+      return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+    }
+    function updateFullscreenButton() {
+      var active = !!fullscreenElement();
+      UI.fullscreenBtn.classList.toggle('active', active);
+      UI.fullscreenBtn.setAttribute('aria-label', active ? '全画面表示を終了' : '全画面表示');
+      UI.fullscreenBtn.title = active ? '全画面表示を終了' : '全画面表示';
+    }
+    function toggleFullscreen() {
+      var active = !!fullscreenElement();
+      var fn;
+      var target = document.getElementById('app') || document.documentElement;
+      try {
+        if (active) {
+          fn = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+          if (fn) fn.call(document);
+        } else {
+          fn = target.requestFullscreen || target.webkitRequestFullscreen || target.msRequestFullscreen;
+          if (!fn) return;
+          // Chromium系ではナビゲーションUIを隠すヒントを渡し、古い実装では引数なしに戻す。
+          var result;
+          try { result = fn.call(target, { navigationUI: 'hide' }); }
+          catch (e) { result = fn.call(target); }
+          if (result && typeof result.catch === 'function') result.catch(function () {});
+        }
+      } catch (e) {
+        // ユーザー操作を起点にしても端末や埋め込みブラウザが拒否する場合がある。
+        // ゲームを止めず、次回のタップで再試行できる状態を保つ。
+        console.warn('[fullscreen] unavailable', e);
+      }
+      updateFullscreenButton();
+    }
+    UI.fullscreenBtn.addEventListener('click', toggleFullscreen);
+    document.addEventListener('fullscreenchange', updateFullscreenButton);
+    document.addEventListener('webkitfullscreenchange', updateFullscreenButton);
+    document.addEventListener('MSFullscreenChange', updateFullscreenButton);
+    updateFullscreenButton();
 
     UI.zoomIn.addEventListener('click', function () { worldMap.zoomBy(1.5); });
     UI.zoomOut.addEventListener('click', function () { worldMap.zoomBy(1 / 1.5); });

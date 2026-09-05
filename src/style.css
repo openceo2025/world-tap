@@ -428,6 +428,34 @@ button { font: inherit; color: inherit; }
 .zbtn.wide { font-size: 11px; letter-spacing: .06em; font-family: var(--font-hud); }
 .zbtn.sidetoggle { display: none; }
 @media (max-height: 560px) { .zbtn.sidetoggle { display: grid; } }
+.fullscreen-toggle {
+  display: none;
+  position: absolute;
+  right: 12px;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  z-index: 7;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(10, 16, 34, .88);
+  color: var(--paper);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.fullscreen-toggle:hover,
+.fullscreen-toggle:focus-visible,
+.fullscreen-toggle.active { border-color: var(--beam); color: var(--beam); }
+.fullscreen-toggle svg { width: 21px; height: 21px; display: block; }
+.fullscreen-toggle path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .zoomhint {
   position: absolute; left: 50%; transform: translateX(-50%);
   bottom: 52px; z-index: 6;
@@ -871,6 +899,7 @@ button { font: inherit; color: inherit; }
   }
   .legend .sw { width: 10px; height: 10px; }
   .zoomctl { bottom: calc(6px + env(safe-area-inset-bottom)); gap: 4px; }
+  .fullscreen-toggle { right: 8px; bottom: calc(6px + env(safe-area-inset-bottom)); width: 38px; height: 38px; }
   /* 結果一覧を開いている間は、地図の見えている幅の中央へ寄せる */
   .arena.with-side:not(.side-collapsed) .zoomctl { left: calc(50% - min(160px, 23%)); }
   .zoomhint { display: none; }
@@ -914,6 +943,18 @@ button { font: inherit; color: inherit; }
   .board-scroll { padding: 0 14px calc(8px + env(safe-area-inset-bottom)); }
   .board-row { padding: 7px 12px; grid-template-columns: 46px 1fr 132px 74px 62px; }
   .bd-time b { font-size: 26px; }
+}
+
+/* タッチ端末の小画面だけ、動画プレーヤー風の全画面ボタンを表示する。 */
+@media (pointer: coarse) and (max-width: 1100px),
+       (pointer: coarse) and (max-height: 800px) {
+  .fullscreen-toggle { display: grid; }
+}
+
+#app:fullscreen,
+#app:-webkit-full-screen {
+  width: 100%;
+  height: 100%;
 }
 
 /* ---------- 指で操作する端末は当たり判定を広げる ---------- */
